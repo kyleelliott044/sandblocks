@@ -1,17 +1,27 @@
-import { pgTable, serial, text, integer, jsonb, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import {
+  pgTable,
+  serial,
+  text,
+  integer,
+  boolean,
+  jsonb,
+  timestamp,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core';
 
-export type SmallHurdleQuestion = {
+export type PracticeQuestion = {
+  type: 'mcq' | 'true_false' | 'scenario_mcq';
   prompt: string;
   options: string[];
   correctIndex: number;
   explanation: string;
 };
 
-export type SmallHurdleData = {
-  questions: SmallHurdleQuestion[];
+export type PracticeSetData = {
+  questions: PracticeQuestion[];
 };
 
-export type LargeHurdleData = {
+export type GoldMasteryData = {
   scenarioPrompt: string;
   rubricCriteria: string[];
   referenceSolution: string;
@@ -21,6 +31,7 @@ export const courses = pgTable('courses', {
   id: serial('id').primaryKey(),
   title: text('title').notNull(),
   description: text('description').notNull(),
+  sourceMarkdown: text('source_markdown').default('').notNull(),
   characterSkin: text('character_skin').default('red-knight').notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
@@ -34,13 +45,23 @@ export const blocks = pgTable(
       .notNull(),
     slug: text('slug').notNull(),
     title: text('title').notNull(),
+    conceptScope: text('concept_scope').default('').notNull(),
     gridX: integer('grid_x').notNull(),
     gridY: integer('grid_y').notNull(),
     prerequisiteSlugs: jsonb('prerequisite_slugs').$type<string[]>().default([]).notNull(),
-    lessonMarkdown: text('lesson_markdown').notNull(),
-    smallHurdle: jsonb('small_hurdle').$type<SmallHurdleData>().notNull(),
-    largeHurdle: jsonb('large_hurdle').$type<LargeHurdleData>().notNull(),
-    // 'clouded' | 'revealed' | 'small_cleared' | 'mastered'
+    isHydrated: boolean('is_hydrated').default(false).notNull(),
+    lessonMarkdown: text('lesson_markdown').default('').notNull(),
+    examples: jsonb('examples').$type<string[]>().default([]).notNull(),
+    explainedSimply: text('explained_simply').default('').notNull(),
+    smallHurdle: jsonb('small_hurdle')
+      .$type<PracticeSetData>()
+      .default({ questions: [] })
+      .notNull(),
+    largeHurdle: jsonb('large_hurdle')
+      .$type<GoldMasteryData>()
+      .default({ scenarioPrompt: '', rubricCriteria: [], referenceSolution: '' })
+      .notNull(),
+    // 'clouded' | 'revealed' | 'cleared' | 'gold'
     status: text('status').default('clouded').notNull(),
     masteryScore: integer('mastery_score').default(0).notNull(),
     lastFeedback: text('last_feedback'),
