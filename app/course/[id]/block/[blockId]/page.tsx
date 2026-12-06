@@ -1,9 +1,8 @@
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
 import { db, ensureTablesExist } from '@/db';
-import { courses, blocks } from '@/db/schema';
-import { and, eq } from 'drizzle-orm';
-import { ensureBlockHydrated } from '@/app/actions/hydrateBlock';
+import { courses } from '@/db/schema';
+import { eq } from 'drizzle-orm';
+import { getOrHydrateBlock } from '@/lib/hydrateBlock';
 import BlockStudyClient from '@/components/BlockStudyClient';
 
 export const dynamic = 'force-dynamic';
@@ -18,22 +17,22 @@ export default async function BlockStudyPage({
   const courseId = Number(id);
   const bId = Number(blockId);
 
-  if (Number.isNaN(courseId) || Number.isNaN(bId)) notFound();
-
   try {
+    if (Number.isNaN(courseId) || Number.isNaN(bId)) {
+      throw new Error(`Invalid route parameters: courseId=${id}, blockId=${blockId}`);
+    }
+
     await ensureTablesExist();
 
     const [course] = await db.select().from(courses).where(eq(courses.id, courseId));
-    if (!course) notFound();
+    if (!course) {
+      throw new Error(`Course #${courseId} was not found.`);
+    }
 
-    const [existingBlock] = await db
-      .select()
-      .from(blocks)
-      .where(and(eq(blocks.id, bId), eq(blocks.courseId, courseId)));
-
-    if (!existingBlock || existingBlock.status === 'clouded') notFound();
-
-    const hydrated = await ensureBlockHydrated(courseId, bId);
+    const hydrated = await getOrHydrateBlock(courseId, bId);
+    if (!hydrated) {
+      throw new Error(`Block #${bId} was not found in Course #${courseId}.`);
+    }
 
     const parsedExamples =
       typeof hydrated.examples === 'string'
@@ -63,8 +62,8 @@ export default async function BlockStudyPage({
           id: hydrated.id,
           courseId: hydrated.courseId,
           title: hydrated.title,
-          gridX: hydrated.gridX,
-          gridY: hydrated.gridY,
+          gridX: Number(hydrated.gridX),
+          gridY: Number(hydrated.gridY),
           lessonMarkdown: String(hydrated.lessonMarkdown || ''),
           examples: parsedExamples,
           explainedSimply: String(hydrated.explainedSimply || ''),
@@ -81,14 +80,14 @@ export default async function BlockStudyPage({
     return (
       <main className="min-h-screen bg-white p-8 text-neutral-900">
         <div className="mx-auto max-w-xl border-2 border-red-600 bg-red-50 p-6">
-          <h1 className="text-lg font-black text-red-700">Block Generation Error</h1>
+          <h1 className="text-lg font-black text-red-700">Block Load Error</h1>
           <p className="mt-2 font-mono text-xs break-words text-red-950">{message}</p>
           <div className="mt-5 flex gap-3">
             <Link
               href={`/course/${courseId}/block/${bId}`}
               className="border-2 border-red-600 bg-red-600 px-4 py-2 text-xs font-black uppercase text-white"
             >
-              Retry Generation
+              Retry
             </Link>
             <Link
               href={`/course/${courseId}`}
