@@ -45,4 +45,7 @@ export async function ensureTablesExist() {
   await sql`ALTER TABLE blocks ADD COLUMN IF NOT EXISTS is_hydrated BOOLEAN NOT NULL DEFAULT FALSE;`;
   await sql`ALTER TABLE blocks ADD COLUMN IF NOT EXISTS examples JSONB NOT NULL DEFAULT '[]'::jsonb;`;
   await sql`ALTER TABLE blocks ADD COLUMN IF NOT EXISTS explained_simply TEXT NOT NULL DEFAULT '';`;
+  await sql`ALTER TABLE blocks ALTER COLUMN lesson_markdown SET DEFAULT '';`;
+  await sql`ALTER TABLE blocks ALTER COLUMN small_hurdle SET DEFAULT '{"questions":[]}'::jsonb;`;
+  await sql`ALTER TABLE blocks ALTER COLUMN large_hurdle SET DEFAULT '{"scenarioPrompt":"","rubricCriteria":[],"referenceSolution":""}'::jsonb;`;
 }
