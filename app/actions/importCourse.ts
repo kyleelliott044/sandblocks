@@ -1,24 +1,22 @@
 'use server';
 
 import { db, ensureTablesExist } from '@/db';
-import { courses, blocks, SmallHurdleData, LargeHurdleData } from '@/db/schema';
+import { courses, blocks } from '@/db/schema';
 import { redirect } from 'next/navigation';
 
-interface GeneratedBlock {
+interface BlueprintTile {
   slug: string;
   title: string;
+  conceptScope: string;
   gridX: number;
   gridY: number;
   prerequisiteSlugs: string[];
-  lessonMarkdown: string;
-  smallHurdle: SmallHurdleData;
-  largeHurdle: LargeHurdleData;
 }
 
-interface GeneratedCoursePayload {
+interface BlueprintPayload {
   title: string;
   description: string;
-  blocks: GeneratedBlock[];
+  tiles: BlueprintTile[];
 }
 
 export async function generateCourseFromMarkdown(rawMarkdown: string) {
@@ -28,32 +26,26 @@ export async function generateCourseFromMarkdown(rawMarkdown: string) {
 
   await ensureTablesExist();
 
-  const systemPrompt = `You are the curriculum architect for Sandblocks, a mastery-based learning game set on a 2D square tile grid.
-Convert the user's raw Markdown notes into a structured course JSON object.
+  const systemPrompt = `You are the curriculum architect for Sandblocks, a mastery learning game set on an expansive 2D square tile grid.
 
-STRICT GRID & DESIGN RULES:
-1. Break the material into 5 to 12 atomic, sequential concept blocks.
-2. Place the foundational starting block at exact coordinates gridX: 0, gridY: 0.
-3. Every subsequent block MUST connect orthogonally (up, down, left, or right: i.e., |x1-x2| + |y1-y2| === 1) to at least one earlier block, forming a contiguous 2D knowledge landscape with NO duplicate (gridX, gridY) coordinates.
-4. For each block:
-   - "lessonMarkdown": Clear, crisp explanation in Markdown (2-4 short paragraphs or bullets).
-   - "smallHurdle": 2 quick multiple-choice questions testing immediate comprehension ("questions": [{ "prompt", "options": [4 strings], "correctIndex": 0-3, "explanation" }]).
-   - "largeHurdle": A deep, applied mastery challenge ("scenarioPrompt": a realistic problem/scenario requiring synthesis, "rubricCriteria": 3-4 specific technical points the user MUST prove so zero knowledge gaps remain, "referenceSolution": complete ideal answer).
+Your job is to decompose the user's raw Markdown into an EXHAUSTIVE, GRANULAR 2D tile blueprint covering EVERY single definition, theorem, formula, edge case, and technique in the material.
+- Do NOT artificially cap the tile count. Generate as many narrow, atomic concept tiles as needed to properly teach the entire subject with zero skipped sub-topics (e.g., a short chapter might take 12-20 tiles; a full university course or exam syllabus might take 60-150+ tiles).
+- Each tile must represent ONE razor-sharp atomic concept (2-5 word title) with a 1-sentence "conceptScope" describing the exact definition/skill that tile covers.
+- Start at gridX: 0, gridY: 0 for the foundational prerequisite.
+- Pack tiles outward across positive and negative X and Y coordinates so EVERY tile connects orthogonally (|x1-x2| + |y1-y2| === 1) to at least one neighboring tile, forming a contiguous 2D knowledge landscape with NO duplicate (gridX, gridY) coordinates.
 
-Return ONLY valid JSON matching this exact structure:
+Return ONLY valid JSON:
 {
   "title": "Course Title",
   "description": "1-2 sentence overview",
-  "blocks": [
+  "tiles": [
     {
-      "slug": "kebab-case-id",
-      "title": "Short Block Title",
+      "slug": "unique-kebab-slug",
+      "title": "Narrow Concept Name",
+      "conceptScope": "Exact scope of this atomic block",
       "gridX": 0,
       "gridY": 0,
-      "prerequisiteSlugs": [],
-      "lessonMarkdown": "...",
-      "smallHurdle": { "questions": [...] },
-      "largeHurdle": { "scenarioPrompt": "...", "rubricCriteria": [...], "referenceSolution": "..." }
+      "prerequisiteSlugs": []
     }
   ]
 }`;
@@ -81,44 +73,73 @@ Return ONLY valid JSON matching this exact structure:
   }
 
   const data = await response.json();
-  const parsed: GeneratedCoursePayload = JSON.parse(data.choices[0].message.content);
+  const parsed: BlueprintPayload = JSON.parse(data.choices[0].message.content);
 
-  // Deduplicate coordinates just in case the LLM overlapped any tile
+  // Guarantee contiguous, non-overlapping 2D packing for any grid size (10 to 500+ tiles)
   const usedCoords = new Set<string>();
-  const sanitizedBlocks = parsed.blocks.map((b, idx) => {
-    let x = idx === 0 ? 0 : b.gridX;
-    let y = idx === 0 ? 0 : b.gridY;
-    while (usedCoords.has(`${x},${y}`)) {
-      x += 1;
+  const dirs = [
+    [1, 0],
+    [0, 1],
+    [-1, 0],
+    [0, -1],
+  ];
+
+  const sanitizedTiles = parsed.tiles.map((t, idx) => {
+    if (idx === 0) {
+      usedCoords.add('0,0');
+      return { ...t, gridX: 0, gridY: 0 };
     }
+
+    let x = Number(t.gridX) || 0;
+    let y = Number(t.gridY) || 0;
+
+    const isAdjacentToExisting = (cx: number, cy: number) =>
+      dirs.some(([dx, dy]) => usedCoords.has(`${cx + dx},${cy + dy}`));
+
+    if (usedCoords.has(`${x},${y}`) || !isAdjacentToExisting(x, y)) {
+      let found = false;
+      for (let radius = 1; radius <= 30 && !found; radius++) {
+        for (let dx = -radius; dx <= radius && !found; dx++) {
+          for (let dy = -radius; dy <= radius && !found; dy++) {
+            if (!usedCoords.has(`${dx},${dy}`) && isAdjacentToExisting(dx, dy)) {
+              x = dx;
+              y = dy;
+              found = true;
+            }
+          }
+        }
+      }
+    }
+
     usedCoords.add(`${x},${y}`);
-    return { ...b, gridX: x, gridY: y };
+    return { ...t, gridX: x, gridY: y };
   });
 
-  // Insert Course
   const [newCourse] = await db
     .insert(courses)
     .values({
       title: parsed.title || 'Untitled Sandblocks Course',
       description: parsed.description || 'AI-generated mastery course.',
+      sourceMarkdown: rawMarkdown,
     })
     .returning();
 
-  // Insert Blocks: (0,0) starts 'revealed', all others start 'clouded'
-  await db.insert(blocks).values(
-    sanitizedBlocks.map((b) => ({
-      courseId: newCourse.id,
-      slug: b.slug,
-      title: b.title,
-      gridX: b.gridX,
-      gridY: b.gridY,
-      prerequisiteSlugs: b.prerequisiteSlugs || [],
-      lessonMarkdown: b.lessonMarkdown,
-      smallHurdle: b.smallHurdle,
-      largeHurdle: b.largeHurdle,
-      status: b.gridX === 0 && b.gridY === 0 ? 'revealed' : 'clouded',
-    }))
-  );
+  // Batch insert tiles in chunks of 100 so even massive 300-tile courses insert cleanly
+  const rowsToInsert = sanitizedTiles.map((t) => ({
+    courseId: newCourse.id,
+    slug: t.slug,
+    title: t.title,
+    conceptScope: t.conceptScope || t.title,
+    gridX: t.gridX,
+    gridY: t.gridY,
+    prerequisiteSlugs: t.prerequisiteSlugs || [],
+    isHydrated: false,
+    status: t.gridX === 0 && t.gridY === 0 ? 'revealed' : 'clouded',
+  }));
+
+  for (let i = 0; i < rowsToInsert.length; i += 100) {
+    await db.insert(blocks).values(rowsToInsert.slice(i, i + 100));
+  }
 
   redirect(`/course/${newCourse.id}`);
 }
