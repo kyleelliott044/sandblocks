@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft,
@@ -12,6 +12,7 @@ import {
   Sparkles,
   ShieldAlert,
   Unlock,
+  Loader2,
 } from 'lucide-react';
 import FormattedText from '@/components/FormattedText';
 import { proveBlockUnderstanding, evaluateGoldMastery } from '@/app/actions/hurdles';
@@ -35,11 +36,52 @@ export type HydratedBlockData = {
 
 export default function BlockStudyClient({
   courseTitle,
-  block,
+  block: initialBlock,
+  initialNeedsHydration = false,
 }: {
   courseTitle: string;
   block: HydratedBlockData;
+  initialNeedsHydration?: boolean;
 }) {
+  const [block, setBlock] = useState<HydratedBlockData>(initialBlock);
+  const [hydrating, setHydrating] = useState<boolean>(initialNeedsHydration);
+  const [hydrateError, setHydrateError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!initialNeedsHydration) return;
+    let cancelled = false;
+
+    async function runHydration() {
+      try {
+        setHydrating(true);
+        setHydrateError(null);
+        const res = await fetch(`/api/blocks/${initialBlock.id}/hydrate`, {
+          method: 'POST',
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to generate study material');
+        }
+        if (!cancelled && data.block) {
+          setBlock(data.block);
+        }
+      } catch (err: unknown) {
+        if (!cancelled) {
+          setHydrateError(
+            err instanceof Error ? err.message : 'Failed to load study block'
+          );
+        }
+      } finally {
+        if (!cancelled) setHydrating(false);
+      }
+    }
+
+    runHydration();
+    return () => {
+      cancelled = true;
+    };
+  }, [initialBlock.id, initialNeedsHydration]);
+
   const questions = block.smallHurdle?.questions ?? [];
 
   const [selectedAnswers, setSelectedAnswers] = useState<Record<number, number>>({});
@@ -55,6 +97,49 @@ export default function BlockStudyClient({
     feedback: string;
     missingGaps: string[];
   } | null>(null);
+
+  if (hydrating) {
+    return (
+      <main className="flex min-h-screen flex-col items-center justify-center bg-white p-8 text-neutral-900">
+        <div className="max-w-md border-2 border-neutral-900 bg-white p-8 text-center shadow-[6px_6px_0px_#dc2626]">
+          <Loader2 className="mx-auto h-8 w-8 animate-spin text-red-600" />
+          <h1 className="mt-4 text-xl font-black tracking-tight">
+            Forging Concept Module...
+          </h1>
+          <p className="mt-2 text-xs text-neutral-600">
+            Generating worked examples, <strong>Explained Simply</strong> intuition, and
+            practice questions for <strong>{block.title}</strong>.
+          </p>
+        </div>
+      </main>
+    );
+  }
+
+  if (hydrateError) {
+    return (
+      <main className="min-h-screen bg-white p-8 text-neutral-900">
+        <div className="mx-auto max-w-xl border-2 border-red-600 bg-red-50 p-6">
+          <h1 className="text-lg font-black text-red-700">Block Generation Error</h1>
+          <p className="mt-2 font-mono text-xs break-words text-red-950">{hydrateError}</p>
+          <div className="mt-5 flex gap-3">
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="border-2 border-red-600 bg-red-600 px-4 py-2 text-xs font-black uppercase text-white"
+            >
+              Retry
+            </button>
+            <Link
+              href={`/course/${block.courseId}`}
+              className="border-2 border-neutral-900 bg-white px-4 py-2 text-xs font-black uppercase text-neutral-900"
+            >
+              ← Back to Grid
+            </Link>
+          </div>
+        </div>
+      </main>
+    );
+  }
 
   const isGold =
     block.status === 'gold' || block.status === 'mastered' || goldResult?.passed === true;
