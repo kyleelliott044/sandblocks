@@ -19,6 +19,16 @@ interface BlueprintPayload {
   tiles: BlueprintTile[];
 }
 
+function extractJsonObject(raw: string): string {
+  const cleaned = raw.replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start === -1 || end === -1 || end <= start) {
+    throw new Error('Model response did not contain a valid JSON object.');
+  }
+  return cleaned.slice(start, end + 1);
+}
+
 export async function generateCourseFromMarkdown(rawMarkdown: string) {
   if (!rawMarkdown || rawMarkdown.trim().length < 20) {
     throw new Error('Please paste more detailed Markdown course content.');
@@ -28,13 +38,13 @@ export async function generateCourseFromMarkdown(rawMarkdown: string) {
 
   const systemPrompt = `You are the curriculum architect for Sandblocks, a mastery learning game set on an expansive 2D square tile grid.
 
-Your job is to decompose the user's raw Markdown into an EXHAUSTIVE, GRANULAR 2D tile blueprint covering EVERY single definition, theorem, formula, edge case, and technique in the material.
-- Do NOT artificially cap the tile count. Generate as many narrow, atomic concept tiles as needed to properly teach the entire subject with zero skipped sub-topics (e.g., a short chapter might take 12-20 tiles; a full university course or exam syllabus might take 60-150+ tiles).
+Decompose the user's raw Markdown into an EXHAUSTIVE, GRANULAR 2D tile blueprint covering EVERY single definition, theorem, formula, edge case, and technique in the material.
+- Do NOT artificially cap the tile count. Generate as many narrow, atomic concept tiles as needed to properly teach the entire subject with zero skipped sub-topics.
 - Each tile must represent ONE razor-sharp atomic concept (2-5 word title) with a 1-sentence "conceptScope" describing the exact definition/skill that tile covers.
 - Start at gridX: 0, gridY: 0 for the foundational prerequisite.
 - Pack tiles outward across positive and negative X and Y coordinates so EVERY tile connects orthogonally (|x1-x2| + |y1-y2| === 1) to at least one neighboring tile, forming a contiguous 2D knowledge landscape with NO duplicate (gridX, gridY) coordinates.
 
-Return ONLY valid JSON:
+Respond with ONLY raw valid JSON (no markdown fences, no commentary):
 {
   "title": "Course Title",
   "description": "1-2 sentence overview",
@@ -58,8 +68,9 @@ Return ONLY valid JSON:
     },
     body: JSON.stringify({
       model: 'openai/gpt-oss-120b',
-      response_format: { type: 'json_object' },
       temperature: 0.2,
+      max_completion_tokens: 16384,
+      reasoning_effort: 'low',
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: rawMarkdown },
@@ -68,14 +79,15 @@ Return ONLY valid JSON:
   });
 
   if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`Groq API error (${response.status}): ${errText}`);
+    const errJson = await response.json().catch(() => null);
+    const detail = errJson?.error?.message || (await response.text());
+    throw new Error(`Groq API error (${response.status}): ${detail}`);
   }
 
   const data = await response.json();
-  const parsed: BlueprintPayload = JSON.parse(data.choices[0].message.content);
+  const content = data.choices?.[0]?.message?.content || '';
+  const parsed: BlueprintPayload = JSON.parse(extractJsonObject(content));
 
-  // Guarantee contiguous, non-overlapping 2D packing for any grid size (10 to 500+ tiles)
   const usedCoords = new Set<string>();
   const dirs = [
     [1, 0],
@@ -124,7 +136,6 @@ Return ONLY valid JSON:
     })
     .returning();
 
-  // Batch insert tiles in chunks of 100 so even massive 300-tile courses insert cleanly
   const rowsToInsert = sanitizedTiles.map((t) => ({
     courseId: newCourse.id,
     slug: t.slug,
