@@ -5,6 +5,16 @@ import { blocks } from '@/db/schema';
 import { and, eq } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 
+function extractJsonObject(raw: string): string {
+  const cleaned = raw.replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start === -1 || end === -1 || end <= start) {
+    throw new Error('Model response did not contain a valid JSON object.');
+  }
+  return cleaned.slice(start, end + 1);
+}
+
 export async function proveBlockUnderstanding(courseId: number, blockId: number) {
   const [block] = await db
     .select()
@@ -67,10 +77,10 @@ Evaluate the student's response against EVERY item in the Rubric Criteria:
 - If any criterion is vague, skipped, or inaccurate, set passed = false and list the exact missing concept(s) clearly so the student can close the gap.
 - Only set passed = true when 100% of the rubric criteria are convincingly demonstrated.
 
-Return ONLY valid JSON:
+Respond with ONLY raw valid JSON (no markdown fences, no commentary):
 {
   "passed": boolean,
-  "score": number (0-100),
+  "score": number,
   "feedback": "Concise, direct critique explaining what was strong and any exact knowledge gaps remaining",
   "missingGaps": ["string"]
 }`;
@@ -83,8 +93,9 @@ Return ONLY valid JSON:
     },
     body: JSON.stringify({
       model: 'openai/gpt-oss-120b',
-      response_format: { type: 'json_object' },
       temperature: 0.1,
+      max_completion_tokens: 4096,
+      reasoning_effort: 'low',
       messages: [
         { role: 'system', content: systemPrompt },
         {
@@ -102,16 +113,19 @@ Return ONLY valid JSON:
   });
 
   if (!response.ok) {
-    throw new Error(`Groq evaluation failed (${response.status})`);
+    const errJson = await response.json().catch(() => null);
+    const detail = errJson?.error?.message || (await response.text());
+    throw new Error(`Groq evaluation failed (${response.status}): ${detail}`);
   }
 
   const data = await response.json();
+  const content = data.choices?.[0]?.message?.content || '';
   const result: {
     passed: boolean;
     score: number;
     feedback: string;
     missingGaps: string[];
-  } = JSON.parse(data.choices[0].message.content);
+  } = JSON.parse(extractJsonObject(content));
 
   await db
     .update(blocks)
