@@ -145,6 +145,15 @@ Respond with ONLY raw valid JSON (no markdown fences, no commentary):
     gridY: t.gridY,
     prerequisiteSlugs: t.prerequisiteSlugs || [],
     isHydrated: false,
+    lessonMarkdown: '',
+    examples: [],
+    explainedSimply: '',
+    smallHurdle: { questions: [] },
+    largeHurdle: {
+      scenarioPrompt: '',
+      rubricCriteria: [],
+      referenceSolution: '',
+    },
     status: t.gridX === 0 && t.gridY === 0 ? 'revealed' : 'clouded',
   }));
 
