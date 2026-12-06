@@ -2,10 +2,10 @@
 
 import { db } from '@/db';
 import { blocks } from '@/db/schema';
-import { and, eq, or } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 
-export async function completeSmallHurdle(courseId: number, blockId: number) {
+export async function proveBlockUnderstanding(courseId: number, blockId: number) {
   const [block] = await db
     .select()
     .from(blocks)
@@ -13,15 +13,13 @@ export async function completeSmallHurdle(courseId: number, blockId: number) {
 
   if (!block) throw new Error('Block not found');
 
-  // Upgrade status to small_cleared (unless already mastered)
-  if (block.status === 'revealed' || block.status === 'clouded') {
+  if (block.status !== 'gold' && block.status !== 'mastered') {
     await db
       .update(blocks)
-      .set({ status: 'small_cleared' })
+      .set({ status: 'cleared' })
       .where(eq(blocks.id, blockId));
   }
 
-  // Reveal orthogonally adjacent clouded blocks (N, S, E, W)
   const neighbors = [
     { x: block.gridX + 1, y: block.gridY },
     { x: block.gridX - 1, y: block.gridY },
@@ -47,10 +45,11 @@ export async function completeSmallHurdle(courseId: number, blockId: number) {
   }
 
   revalidatePath(`/course/${courseId}`);
+  revalidatePath(`/course/${courseId}/block/${blockId}`);
   return { success: true };
 }
 
-export async function evaluateLargeHurdle(
+export async function evaluateGoldMastery(
   courseId: number,
   blockId: number,
   userResponse: string
@@ -62,10 +61,10 @@ export async function evaluateLargeHurdle(
 
   if (!block) throw new Error('Block not found');
 
-  const systemPrompt = `You are a strict mastery examiner for Sandblocks. Your job is to verify that the student has ZERO knowledge gaps on this concept before granting mastery.
+  const systemPrompt = `You are a strict mastery examiner for Sandblocks. Your job is to verify that the student has ZERO knowledge gaps on this narrow concept before awarding a Gold Mastery tile.
 
-Evaluate the student's response against EVERY item in the Rubric Criteria.
-- Be rigorous: if a criterion is vague, skipped, or inaccurate, mark passed = false and list the exact missing concept(s) clearly so the student can fix their answer.
+Evaluate the student's response against EVERY item in the Rubric Criteria:
+- If any criterion is vague, skipped, or inaccurate, set passed = false and list the exact missing concept(s) clearly so the student can close the gap.
 - Only set passed = true when 100% of the rubric criteria are convincingly demonstrated.
 
 Return ONLY valid JSON:
@@ -117,12 +116,13 @@ Return ONLY valid JSON:
   await db
     .update(blocks)
     .set({
-      status: result.passed ? 'mastered' : block.status,
+      status: result.passed ? 'gold' : block.status,
       masteryScore: Math.max(block.masteryScore, result.score || 0),
       lastFeedback: result.feedback,
     })
     .where(eq(blocks.id, blockId));
 
   revalidatePath(`/course/${courseId}`);
+  revalidatePath(`/course/${courseId}/block/${blockId}`);
   return result;
 }
