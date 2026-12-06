@@ -1,8 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import { motion } from 'framer-motion';
-import ReactMarkdown from 'react-markdown';
 import {
   Cloud,
   CheckCircle2,
@@ -37,21 +35,18 @@ export default function KnowledgeLandscape({
   courseId: number;
   initialBlocks: BlockItem[];
 }) {
-  // Default character position to the first revealed/cleared block or (0,0)
   const startingBlock =
     initialBlocks.find((b) => b.status === 'revealed') ||
     initialBlocks.find((b) => b.gridX === 0 && b.gridY === 0) ||
     initialBlocks[0];
 
-  const [selectedId, setSelectedId] = useState<number>(startingBlock.id);
+  const [selectedId, setSelectedId] = useState<number>(startingBlock?.id ?? 0);
   const [activeTab, setActiveTab] = useState<'learn' | 'small' | 'large'>('learn');
 
-  // Small Hurdle state
   const [answers, setAnswers] = useState<Record<number, number>>({});
   const [smallError, setSmallError] = useState<string | null>(null);
   const [submittingSmall, setSubmittingSmall] = useState(false);
 
-  // Large Hurdle state
   const [masteryText, setMasteryText] = useState('');
   const [evaluatingLarge, setEvaluatingLarge] = useState(false);
   const [evalResult, setEvalResult] = useState<{
@@ -61,10 +56,17 @@ export default function KnowledgeLandscape({
     missingGaps: string[];
   } | null>(null);
 
+  if (!initialBlocks || initialBlocks.length === 0) {
+    return (
+      <div className="p-8 text-center text-sm font-semibold text-neutral-600">
+        No blocks found for this course.
+      </div>
+    );
+  }
+
   const activeBlock =
     initialBlocks.find((b) => b.id === selectedId) || startingBlock;
 
-  // Compute bounding box for the 2D square tile grid (with 1-tile cloud border)
   const xs = initialBlocks.map((b) => b.gridX);
   const ys = initialBlocks.map((b) => b.gridY);
   const minX = Math.min(...xs) - 1;
@@ -86,7 +88,7 @@ export default function KnowledgeLandscape({
   }
 
   async function handleSmallSubmit() {
-    const qs = activeBlock.smallHurdle.questions;
+    const qs = activeBlock.smallHurdle?.questions ?? [];
     const allCorrect = qs.every((q, idx) => answers[idx] === q.correctIndex);
 
     if (!allCorrect) {
@@ -154,7 +156,6 @@ export default function KnowledgeLandscape({
                   (b) => b.gridX === x && b.gridY === y
                 );
 
-                // Empty fog space outside concept blocks
                 if (!block) {
                   return (
                     <div
@@ -189,14 +190,15 @@ export default function KnowledgeLandscape({
                 return (
                   <button
                     key={block.id}
+                    type="button"
                     onClick={() => handleSelectTile(block)}
-                    className={`relative flex aspect-square flex-col justify-between border-2 p-2.5 text-left transition ${
+                    className={`relative flex aspect-square flex-col justify-between border-2 p-2.5 text-left transition-all duration-200 ${
                       isMastered
                         ? 'border-red-700 bg-red-600 text-white'
                         : isSmallCleared
                         ? 'border-red-600 bg-red-50 text-neutral-900'
                         : 'border-neutral-900 bg-white text-neutral-900 hover:border-red-600'
-                    } ${isSelected ? 'ring-4 ring-red-600/30' : ''}`}
+                    } ${isSelected ? 'scale-[1.03] ring-4 ring-red-600/30' : ''}`}
                   >
                     <div className="flex w-full items-center justify-between">
                       <span
@@ -213,16 +215,14 @@ export default function KnowledgeLandscape({
                       {block.title}
                     </span>
 
-                    {/* Animated Game Character Token */}
+                    {/* Character Token */}
                     {isSelected && (
-                      <motion.div
-                        layoutId="sandblocks-character"
-                        transition={{ type: 'spring', stiffness: 350, damping: 28 }}
-                        className="absolute -top-3 -right-3 flex h-8 w-8 items-center justify-center border-2 border-neutral-950 bg-white text-red-600 shadow-[2px_2px_0px_#0a0a0a]"
+                      <div
+                        className="absolute -top-3 -right-3 flex h-8 w-8 items-center justify-center border-2 border-neutral-950 bg-white text-red-600 shadow-[2px_2px_0px_#0a0a0a] transition-transform duration-200"
                         title="Your Character"
                       >
                         <User className="h-4 w-4 stroke-[2.75]" />
-                      </motion.div>
+                      </div>
                     )}
                   </button>
                 );
@@ -252,6 +252,7 @@ export default function KnowledgeLandscape({
         {/* 3-Stage Progression Tabs */}
         <div className="mb-6 grid grid-cols-3 border-2 border-neutral-900 text-xs font-bold uppercase tracking-wider">
           <button
+            type="button"
             onClick={() => setActiveTab('learn')}
             className={`py-2.5 text-center transition ${
               activeTab === 'learn'
@@ -262,6 +263,7 @@ export default function KnowledgeLandscape({
             1. Learn
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('small')}
             className={`border-x-2 border-neutral-900 py-2.5 text-center transition ${
               activeTab === 'small'
@@ -272,6 +274,7 @@ export default function KnowledgeLandscape({
             2. Small Hurdle
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('large')}
             className={`flex items-center justify-center gap-1 py-2.5 text-center transition ${
               activeTab === 'large'
@@ -287,10 +290,11 @@ export default function KnowledgeLandscape({
         {/* TAB 1: LEARN */}
         {activeTab === 'learn' && (
           <div className="flex flex-1 flex-col justify-between space-y-6">
-            <div className="prose prose-neutral max-w-none text-sm leading-relaxed">
-              <ReactMarkdown>{activeBlock.lessonMarkdown}</ReactMarkdown>
+            <div className="space-y-3 text-sm leading-relaxed text-neutral-800 whitespace-pre-line">
+              {activeBlock.lessonMarkdown}
             </div>
             <button
+              type="button"
               onClick={() => setActiveTab('small')}
               className="w-full border-2 border-red-600 bg-red-600 py-3 text-xs font-bold uppercase tracking-wider text-white hover:bg-red-700"
             >
@@ -299,14 +303,14 @@ export default function KnowledgeLandscape({
           </div>
         )}
 
-        {/* TAB 2: SMALL HURDLE (Clears Neighboring Clouds) */}
+        {/* TAB 2: SMALL HURDLE */}
         {activeTab === 'small' && (
           <div className="space-y-6">
             <p className="text-xs font-semibold text-neutral-600">
               Clear this checkpoint to lift the fog on adjacent blocks.
             </p>
 
-            {activeBlock.smallHurdle.questions.map((q, qIdx) => (
+            {(activeBlock.smallHurdle?.questions ?? []).map((q, qIdx) => (
               <div key={qIdx} className="space-y-2.5 border-2 border-neutral-200 p-4">
                 <p className="text-sm font-bold text-neutral-900">
                   {qIdx + 1}. {q.prompt}
@@ -340,6 +344,7 @@ export default function KnowledgeLandscape({
             )}
 
             <button
+              type="button"
               onClick={handleSmallSubmit}
               disabled={submittingSmall}
               className="w-full border-2 border-red-600 bg-red-600 py-3 text-xs font-bold uppercase tracking-wider text-white hover:bg-red-700 disabled:opacity-50"
@@ -349,7 +354,7 @@ export default function KnowledgeLandscape({
           </div>
         )}
 
-        {/* TAB 3: LARGE HURDLE (Zero-Gap Mastery) */}
+        {/* TAB 3: LARGE HURDLE */}
         {activeTab === 'large' && (
           <div className="space-y-5">
             {activeBlock.status === 'revealed' ? (
@@ -367,7 +372,7 @@ export default function KnowledgeLandscape({
                     Applied Mastery Scenario
                   </div>
                   <p className="text-sm font-semibold text-neutral-900">
-                    {activeBlock.largeHurdle.scenarioPrompt}
+                    {activeBlock.largeHurdle?.scenarioPrompt}
                   </p>
                 </div>
 
@@ -385,6 +390,7 @@ export default function KnowledgeLandscape({
                 </div>
 
                 <button
+                  type="button"
                   onClick={handleLargeSubmit}
                   disabled={evaluatingLarge || masteryText.trim().length < 15}
                   className="inline-flex w-full items-center justify-center gap-2 border-2 border-red-600 bg-red-600 py-3 text-xs font-bold uppercase tracking-wider text-white hover:bg-red-700 disabled:opacity-50"
