@@ -1,3 +1,25 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@keyframes cloudDrift {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-2px) scale(1.03);
+  }
+}
+
+@keyframes characterBob {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.animate-cloud-drift {
+  animation: cloudDrift 4.5s ease-in-out infinite;
+}
+
+.animate-character-bob {
+  animation: characterBob 1.8s ease-in-out infinite;
+}
