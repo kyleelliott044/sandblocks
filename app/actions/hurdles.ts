@@ -30,7 +30,36 @@ export async function proveBlockUnderstanding(courseId: number, blockId: number)
       .where(eq(blocks.id, blockId));
   }
 
-  export async function advanceBlockLevel(
+  const neighbors = [
+    { x: block.gridX + 1, y: block.gridY },
+    { x: block.gridX - 1, y: block.gridY },
+    { x: block.gridX, y: block.gridY + 1 },
+    { x: block.gridX, y: block.gridY - 1 },
+  ];
+
+  const allCourseBlocks = await db
+    .select()
+    .from(blocks)
+    .where(eq(blocks.courseId, courseId));
+
+  for (const n of neighbors) {
+    const target = allCourseBlocks.find(
+      (b) => b.gridX === n.x && b.gridY === n.y && b.status === 'clouded'
+    );
+    if (target) {
+      await db
+        .update(blocks)
+        .set({ status: 'revealed' })
+        .where(eq(blocks.id, target.id));
+    }
+  }
+
+  revalidatePath(`/course/${courseId}`);
+  revalidatePath(`/course/${courseId}/block/${blockId}`);
+  return { success: true };
+}
+
+export async function advanceBlockLevel(
   courseId: number,
   blockId: number,
   completedLevel: number
@@ -56,7 +85,6 @@ export async function proveBlockUnderstanding(courseId: number, blockId: number)
     })
     .where(eq(blocks.id, blockId));
 
-  // Unlock adjacent clouded tiles on the grid once all 5 levels are cleared
   if (finishedAllFive) {
     const neighbors = [
       { x: block.gridX + 1, y: block.gridY },
@@ -86,35 +114,6 @@ export async function proveBlockUnderstanding(courseId: number, blockId: number)
   revalidatePath(`/course/${courseId}`);
   revalidatePath(`/course/${courseId}/block/${blockId}`);
   return { nextLevel, unlockedNeighbors: finishedAllFive };
-}
-
-  const neighbors = [
-    { x: block.gridX + 1, y: block.gridY },
-    { x: block.gridX - 1, y: block.gridY },
-    { x: block.gridX, y: block.gridY + 1 },
-    { x: block.gridX, y: block.gridY - 1 },
-  ];
-
-  const allCourseBlocks = await db
-    .select()
-    .from(blocks)
-    .where(eq(blocks.courseId, courseId));
-
-  for (const n of neighbors) {
-    const target = allCourseBlocks.find(
-      (b) => b.gridX === n.x && b.gridY === n.y && b.status === 'clouded'
-    );
-    if (target) {
-      await db
-        .update(blocks)
-        .set({ status: 'revealed' })
-        .where(eq(blocks.id, target.id));
-    }
-  }
-
-  revalidatePath(`/course/${courseId}`);
-  revalidatePath(`/course/${courseId}/block/${blockId}`);
-  return { success: true };
 }
 
 export async function evaluateGoldMastery(
