@@ -8,6 +8,13 @@ import KnowledgeLandscape, { GridBlockItem } from '@/components/KnowledgeLandsca
 
 export const dynamic = 'force-dynamic';
 
+const DOMAIN_LABELS: Record<string, string> = {
+  math: 'Math',
+  econ: 'Econ',
+  finance: 'Finance',
+  misc: 'Misc',
+};
+
 export default async function CoursePage({
   params,
 }: {
@@ -34,17 +41,22 @@ export default async function CoursePage({
     slug: b.slug,
     title: b.title,
     conceptScope: b.conceptScope || b.title,
+    tileType: (b.tileType as 'standard' | 'bridge') || 'standard',
     gridX: Number(b.gridX),
     gridY: Number(b.gridY),
+    currentLevel: Number(b.currentLevel ?? 1),
     status: b.status || 'clouded',
     masteryScore: Number(b.masteryScore ?? 0),
   }));
 
+  const bridgeCount = gridBlocks.filter((b) => b.tileType === 'bridge').length;
+  const domainLabel = DOMAIN_LABELS[course.domain] || 'Misc';
+
   return (
     <main className="min-h-screen bg-white text-neutral-900">
       <header className="border-b-2 border-red-600 bg-white px-6 py-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-3">
             <Link
               href="/"
               className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-neutral-600 hover:text-red-600"
@@ -53,12 +65,20 @@ export default async function CoursePage({
               Courses
             </Link>
             <span className="text-neutral-300">|</span>
-            <div className="flex items-center gap-2 font-black tracking-tight">
+            <div className="flex flex-wrap items-center gap-2 font-black tracking-tight">
               <span className="inline-block h-4 w-4 bg-red-600" />
               <span>{course.title}</span>
-              <span className="ml-2 border border-neutral-300 bg-neutral-100 px-2 py-0.5 text-xs font-bold text-neutral-600">
+              <span className="border border-neutral-900 bg-neutral-100 px-2 py-0.5 text-[11px] font-black uppercase text-neutral-900">
+                {domainLabel}
+              </span>
+              <span className="border border-neutral-300 bg-neutral-100 px-2 py-0.5 text-xs font-bold text-neutral-600">
                 {gridBlocks.length} Tiles
               </span>
+              {bridgeCount > 0 && (
+                <span className="border border-sky-700 bg-sky-50 px-2 py-0.5 text-xs font-bold text-sky-900">
+                  {bridgeCount} River {bridgeCount === 1 ? 'Bridge' : 'Bridges'}
+                </span>
+              )}
             </div>
           </div>
         </div>
