@@ -10,6 +10,8 @@ import {
   Compass,
   Trash2,
   Infinity as InfinityIcon,
+  Shield,
+  Waves,
 } from 'lucide-react';
 import FormattedText from '@/components/FormattedText';
 import { deleteCourse } from '@/app/actions/deleteCourse';
@@ -20,6 +22,7 @@ export type GridBlockItem = {
   slug: string;
   title: string;
   conceptScope: string;
+  tileType?: 'standard' | 'bridge';
   gridX: number;
   gridY: number;
   currentLevel?: number;
@@ -126,7 +129,7 @@ export default function KnowledgeLandscape({
     initialBlocks[0];
 
   const [selectedId, setSelectedId] = useState<number>(startingBlock?.id ?? 0);
-  const [tileSize, setTileSize] = useState<number>(96);
+  const [tileSize, setTileSize] = useState<number>(100);
   const [character, setCharacter] = useState<CharacterId>('knight');
   const [deleting, setDeleting] = useState(false);
 
@@ -150,16 +153,24 @@ export default function KnowledgeLandscape({
 
   const cols = maxX - minX + 1;
   const rows = maxY - minY + 1;
-  const gap = 6;
+  const gap = 8;
   const pitch = tileSize + gap;
+
+  // River runs vertically down column x = 2 whenever the map spans across x >= 2
+  const hasRiver = Math.max(...xs) >= 2;
+  const riverColIndex = 2 - minX;
 
   const isGoldStatus = (s: string) => s === 'gold' || s === 'mastered';
   const isClearedStatus = (s: string) => s === 'cleared' || s === 'small_cleared';
+  const isBridgeTile = (b: GridBlockItem) => b.tileType === 'bridge' || b.gridX === 2;
+
+  const activeIsBridge = isBridgeTile(activeBlock);
+  const requiredLevelsForActive = activeIsBridge ? 3 : 5;
 
   const canPracticeInfinite =
     isClearedStatus(activeBlock.status) ||
     isGoldStatus(activeBlock.status) ||
-    (activeBlock.currentLevel ?? 1) > 5;
+    (activeBlock.currentLevel ?? 1) > requiredLevelsForActive;
 
   const goldCount = initialBlocks.filter((b) => isGoldStatus(b.status)).length;
   const clearedCount = initialBlocks.filter(
@@ -183,11 +194,13 @@ export default function KnowledgeLandscape({
       const x = minX + cIdx;
       const block = initialBlocks.find((b) => b.gridX === x && b.gridY === y);
       const isRevealedOrBetter = block && block.status !== 'clouded';
+      // Keep the open water channel visible even through fog so the river geography reads clearly
+      const isOpenRiverWater = hasRiver && x === 2 && !block;
 
-      if (!isRevealedOrBetter) {
-        const jitterX = (seededOffset(x, y, 1) - 0.5) * (tileSize * 0.48);
-        const jitterY = (seededOffset(x, y, 2) - 0.5) * (tileSize * 0.48);
-        const scale = 1.65 + seededOffset(x, y, 3) * 0.55; // Oversized so clouds merge seamlessly
+      if (!isRevealedOrBetter && !isOpenRiverWater) {
+        const jitterX = (seededOffset(x, y, 1) - 0.5) * (tileSize * 0.46);
+        const jitterY = (seededOffset(x, y, 2) - 0.5) * (tileSize * 0.46);
+        const scale = 1.65 + seededOffset(x, y, 3) * 0.52;
         const rotation = (seededOffset(x, y, 4) - 0.5) * 24;
         const delay = seededOffset(x, y, 5) * 4;
 
@@ -212,18 +225,22 @@ export default function KnowledgeLandscape({
 
   return (
     <div className="grid min-h-[calc(100vh-66px)] lg:grid-cols-12">
-      {/* LEFT: Civilization-Style Fog-of-War Strategy Board */}
+      {/* LEFT: Open-Exploration Fog-of-War Strategy Board with River & Bridges */}
       <div className="flex flex-col justify-between border-b-2 border-neutral-200 bg-neutral-100 p-5 lg:col-span-8 lg:border-b-0 lg:border-r-2">
         {/* Legend + Avatar, Zoom & Delete Toolbar */}
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-4 text-xs font-bold uppercase tracking-wider">
+          <div className="flex flex-wrap items-center gap-3.5 text-xs font-bold uppercase tracking-wider">
             <span className="flex items-center gap-1.5">
               <span className="inline-block h-3.5 w-3.5 border-2 border-neutral-900 bg-white" />
               Revealed
             </span>
             <span className="flex items-center gap-1.5">
               <span className="inline-block h-3.5 w-3.5 border-2 border-red-600 bg-red-100" />
-              Unlocked ({clearedCount}/{initialBlocks.length})
+              Cleared ({clearedCount}/{initialBlocks.length})
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="inline-block h-3.5 w-3.5 border-2 border-sky-700 bg-neutral-900" />
+              River Bridge
             </span>
             <span className="flex items-center gap-1.5">
               <span className="inline-block h-3.5 w-3.5 border-2 border-amber-600 bg-amber-400" />
@@ -253,7 +270,7 @@ export default function KnowledgeLandscape({
             <div className="flex items-center gap-1 border-2 border-neutral-900 bg-white p-0.5">
               <button
                 type="button"
-                onClick={() => setTileSize((s) => Math.max(68, s - 14))}
+                onClick={() => setTileSize((s) => Math.max(72, s - 14))}
                 className="p-1.5 hover:bg-neutral-100"
                 title="Zoom Out"
               >
@@ -262,7 +279,7 @@ export default function KnowledgeLandscape({
               <span className="px-2 text-[11px] font-black">{tileSize}px</span>
               <button
                 type="button"
-                onClick={() => setTileSize((s) => Math.min(130, s + 14))}
+                onClick={() => setTileSize((s) => Math.min(134, s + 14))}
                 className="p-1.5 hover:bg-neutral-100"
                 title="Zoom In"
               >
@@ -270,7 +287,7 @@ export default function KnowledgeLandscape({
               </button>
             </div>
 
-            {/* Delete Legacy Course */}
+            {/* Delete Course */}
             <button
               type="button"
               onClick={handleDeleteCourse}
@@ -284,8 +301,8 @@ export default function KnowledgeLandscape({
           </div>
         </div>
 
-        {/* Scrollable Board with Continuous Non-Grid-Snapped Cloud Canopy */}
-        <div className="my-auto max-h-[73vh] overflow-auto border-2 border-neutral-300 bg-neutral-200/70 p-10 shadow-inner">
+        {/* Scrollable Board with River Channel + Continuous Cloud Canopy */}
+        <div className="my-auto max-h-[75vh] overflow-auto border-2 border-neutral-300 bg-neutral-200/70 p-10 shadow-inner">
           <div
             className="relative mx-auto"
             style={{
@@ -293,9 +310,59 @@ export default function KnowledgeLandscape({
               height: `${rows * pitch - gap}px`,
             }}
           >
+            {/* LAYER 0: River / Water Feature along gridX = 2 */}
+            {hasRiver && riverColIndex >= 0 && riverColIndex < cols && (
+              <div
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  left: `${riverColIndex * pitch - gap / 2}px`,
+                  top: 0,
+                  width: `${tileSize + gap}px`,
+                  height: '100%',
+                }}
+                className="pointer-events-none z-0 overflow-hidden border-x-4 border-sky-800/40 bg-gradient-to-b from-sky-500 via-cyan-600 to-sky-600 shadow-[inset_0_0_24px_rgba(3,105,161,0.55)]"
+              >
+                {/* Animated SVG water ripples & river current lines */}
+                <svg className="h-full w-full opacity-35" xmlns="http://www.w3.org/2000/svg">
+                  <defs>
+                    <pattern
+                      id="riverWaves"
+                      width="48"
+                      height="64"
+                      patternUnits="userSpaceOnUse"
+                    >
+                      <path
+                        d="M 8 12 Q 16 6, 24 12 T 40 12"
+                        fill="none"
+                        stroke="#e0f2fe"
+                        strokeWidth="2.5"
+                        strokeLinecap="round"
+                      />
+                      <path
+                        d="M 4 36 Q 12 30, 20 36 T 36 36"
+                        fill="none"
+                        stroke="#bae6fd"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                      />
+                      <path
+                        d="M 10 54 Q 18 48, 26 54 T 42 54"
+                        fill="none"
+                        stroke="#ffffff"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                      />
+                    </pattern>
+                  </defs>
+                  <rect width="100%" height="100%" fill="url(#riverWaves)" />
+                </svg>
+              </div>
+            )}
+
             {/* LAYER 1: Underlying Square Tile Board */}
             <div
-              className="grid"
+              className="relative z-10 grid"
               style={{
                 gap: `${gap}px`,
                 gridTemplateColumns: `repeat(${cols}, ${tileSize}px)`,
@@ -309,7 +376,19 @@ export default function KnowledgeLandscape({
                     (b) => b.gridX === x && b.gridY === y
                   );
 
-                  // Uncharted terrain off the edges of the syllabus
+                  // Open water cell on the river channel (no bridge at this gridY)
+                  if (!block && hasRiver && x === 2) {
+                    return (
+                      <div
+                        key={`river-${x},${y}`}
+                        className="flex aspect-square items-center justify-center text-sky-100/50"
+                      >
+                        <Waves className="h-5 w-5" />
+                      </div>
+                    );
+                  }
+
+                  // Uncharted land off the edges of the syllabus
                   if (!block) {
                     return (
                       <div
@@ -322,6 +401,7 @@ export default function KnowledgeLandscape({
                   const isClouded = block.status === 'clouded';
                   const isGold = isGoldStatus(block.status);
                   const isCleared = isClearedStatus(block.status);
+                  const isBridge = isBridgeTile(block);
                   const isSelected = block.id === activeBlock.id;
 
                   // Clouded concept tile (hidden beneath the continuous cloud canopy)
@@ -329,11 +409,66 @@ export default function KnowledgeLandscape({
                     return (
                       <div
                         key={block.id}
-                        className="aspect-square border border-neutral-300/60 bg-neutral-200/80"
+                        className={`aspect-square ${
+                          isBridge
+                            ? 'border-2 border-dashed border-sky-950/60 bg-slate-800/40'
+                            : 'border border-neutral-300/60 bg-neutral-200/80'
+                        }`}
                       />
                     );
                   }
 
+                  // DISTINCT RIVER BRIDGE / BOSS TILE VISUAL
+                  if (isBridge) {
+                    return (
+                      <button
+                        key={block.id}
+                        type="button"
+                        onClick={() => setSelectedId(block.id)}
+                        style={{
+                          width: `${tileSize + 14}px`,
+                          marginLeft: '-7px',
+                        }}
+                        className={`relative flex aspect-square flex-col justify-between border-[3px] p-2 text-left transition-all duration-200 ${
+                          isGold
+                            ? 'border-amber-500 bg-gradient-to-br from-neutral-900 via-amber-950 to-neutral-900 text-amber-200 shadow-[0_6px_0_#d97706,0_10px_18px_rgba(0,0,0,0.45)]'
+                            : isCleared
+                            ? 'border-red-500 bg-neutral-900 text-white shadow-[0_6px_0_#dc2626,0_10px_18px_rgba(0,0,0,0.4)]'
+                            : 'border-sky-300 bg-slate-900 text-white shadow-[0_6px_0_#0284c7,0_10px_18px_rgba(0,0,0,0.45)] hover:-translate-y-0.5 hover:border-red-500'
+                        } ${isSelected ? 'z-20 scale-[1.07] ring-4 ring-red-500/60' : 'z-10'}`}
+                      >
+                        {/* Bridge deck plank grooves on left & right edges */}
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-y-1 -left-1.5 w-1 bg-amber-500/80"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-y-1 -right-1.5 w-1 bg-amber-500/80"
+                        />
+
+                        <div className="flex w-full items-center justify-between gap-1">
+                          <span className="inline-flex items-center gap-0.5 bg-red-600 px-1 py-0.5 text-[8px] font-black uppercase tracking-wider text-white">
+                            <Shield className="h-2.5 w-2.5" />
+                            Bridge
+                          </span>
+                          {isGold ? (
+                            <Award className="h-3.5 w-3.5 text-amber-400" />
+                          ) : (
+                            <span className="text-[8px] font-black text-sky-300">2–3 LV</span>
+                          )}
+                        </div>
+
+                        <span className="line-clamp-3 text-[11px] font-black leading-tight tracking-tight">
+                          {block.title}
+                        </span>
+
+                        {isSelected && <BoardCharacter type={character} />}
+                      </button>
+                    );
+                  }
+
+                  // STANDARD LAND TILE
                   return (
                     <button
                       key={block.id}
@@ -388,14 +523,12 @@ export default function KnowledgeLandscape({
                     style={{ animationDelay: `${node.delay.toFixed(2)}s` }}
                     className="animate-cloud-drift h-full w-full overflow-visible drop-shadow-[0_10px_14px_rgba(23,23,23,0.16)]"
                   >
-                    {/* Soft atmospheric mist halo */}
                     <circle
                       cx="100"
                       cy="104"
                       r="74"
                       fill={node.isBorder ? 'rgba(229,229,229,0.72)' : 'rgba(245,245,245,0.85)'}
                     />
-                    {/* Multi-lobed billowing cloud mass */}
                     <g fill="#ffffff">
                       <circle cx="74" cy="96" r="44" />
                       <circle cx="122" cy="92" r="48" />
@@ -404,7 +537,6 @@ export default function KnowledgeLandscape({
                       <circle cx="136" cy="116" r="38" />
                       <circle cx="100" cy="122" r="42" />
                     </g>
-                    {/* Subtle warm red-grey under-shadow for depth */}
                     <path
                       d="M46 132 Q100 154 154 132 Q132 146 100 146 Q68 146 46 132 Z"
                       fill="rgba(220, 38, 38, 0.08)"
@@ -417,8 +549,9 @@ export default function KnowledgeLandscape({
         </div>
 
         <p className="mt-3 text-center text-xs font-medium text-neutral-600">
-          Explore the frontier: click any revealed tile to move your character, then click{' '}
-          <strong className="text-neutral-900">Learn Block</strong> to part the surrounding cloud bank.
+          Choose your own path across the West shore, then conquer a{' '}
+          <strong className="text-neutral-900">River Bridge</strong> (2–3 synthesis levels) to
+          unlock advanced regions across the water.
         </p>
       </div>
 
@@ -426,10 +559,17 @@ export default function KnowledgeLandscape({
       <div className="flex flex-col justify-between bg-white p-6 lg:col-span-4 lg:p-8">
         <div className="space-y-5">
           <div className="border-b-2 border-neutral-900 pb-4">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-black uppercase tracking-wider text-red-600">
-                Tile ({activeBlock.gridX}, {activeBlock.gridY})
-              </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {activeIsBridge ? (
+                <span className="inline-flex items-center gap-1 border border-neutral-900 bg-neutral-900 px-2 py-0.5 text-[10px] font-black uppercase text-white">
+                  <Shield className="h-3 w-3 text-red-500" /> River Bridge Boss (2–3 Levels)
+                </span>
+              ) : (
+                <span className="text-xs font-black uppercase tracking-wider text-red-600">
+                  Tile ({activeBlock.gridX}, {activeBlock.gridY})
+                </span>
+              )}
+
               {isGoldStatus(activeBlock.status) && (
                 <span className="inline-flex items-center gap-1 border border-amber-600 bg-amber-300 px-2 py-0.5 text-[10px] font-black uppercase text-amber-950">
                   <Award className="h-3 w-3" /> Gold Mastered
@@ -437,32 +577,48 @@ export default function KnowledgeLandscape({
               )}
               {isClearedStatus(activeBlock.status) && (
                 <span className="inline-flex items-center gap-1 border border-red-600 bg-red-50 px-2 py-0.5 text-[10px] font-black uppercase text-red-700">
-                  <CheckCircle2 className="h-3 w-3" /> Neighbors Unlocked
+                  <CheckCircle2 className="h-3 w-3" /> Region Unlocked
                 </span>
               )}
             </div>
-            <h2 className="mt-1.5 text-2xl font-black tracking-tight">{activeBlock.title}</h2>
+            <h2 className="mt-2 text-2xl font-black tracking-tight">{activeBlock.title}</h2>
           </div>
 
-          <div className="border-2 border-neutral-200 bg-neutral-50 p-4">
-            <div className="mb-1 text-[11px] font-black uppercase tracking-wider text-neutral-500">
-              Concept Scope
+          <div
+            className={`border-2 p-4 ${
+              activeIsBridge
+                ? 'border-neutral-900 bg-slate-900 text-white'
+                : 'border-neutral-200 bg-neutral-50 text-neutral-900'
+            }`}
+          >
+            <div
+              className={`mb-1 text-[11px] font-black uppercase tracking-wider ${
+                activeIsBridge ? 'text-sky-300' : 'text-neutral-500'
+              }`}
+            >
+              {activeIsBridge ? 'Bridge Synthesis Scope' : 'Concept Scope'}
             </div>
-            <FormattedText content={activeBlock.conceptScope || activeBlock.title} />
+            <div className={activeIsBridge ? '[&_p]:text-neutral-100' : ''}>
+              <FormattedText content={activeBlock.conceptScope || activeBlock.title} />
+            </div>
           </div>
 
           <div className="space-y-2 text-xs text-neutral-600">
             <div className="flex items-center justify-between border-b border-neutral-200 py-2">
-              <span className="font-bold text-neutral-800">Step 1: Study &amp; Examples</span>
-              <span>Lesson + Explained Simply</span>
+              <span className="font-bold text-neutral-800">Step 1: Inductive Progression</span>
+              <span>{activeIsBridge ? '2–3 Synthesis Levels' : '5 Progressive Levels'}</span>
             </div>
             <div className="flex items-center justify-between border-b border-neutral-200 py-2">
-              <span className="font-bold text-neutral-800">Step 2: Prove Understanding</span>
-              <span>Parts clouds on adjacent tiles</span>
+              <span className="font-bold text-neutral-800">Step 2: Clear Frontier</span>
+              <span>
+                {activeIsBridge
+                  ? 'Crosses river to East shore'
+                  : 'Parts clouds on adjacent tiles'}
+              </span>
             </div>
             <div className="flex items-center justify-between py-2">
-              <span className="font-bold text-amber-700">Step 3: Gold Mastery</span>
-              <span>Turns this tile gold</span>
+              <span className="font-bold text-amber-700">Step 3: Feynman Gold Mastery</span>
+              <span>Plain-English intuition check</span>
             </div>
           </div>
         </div>
@@ -470,10 +626,14 @@ export default function KnowledgeLandscape({
         <div className="mt-6 space-y-3">
           <a
             href={`/course/${courseId}/block/${activeBlock.id}`}
-            className="flex w-full items-center justify-center gap-2 border-2 border-red-600 bg-red-600 py-4 text-sm font-black uppercase tracking-wider text-white shadow-[4px_4px_0px_#0a0a0a] transition hover:-translate-y-0.5 hover:bg-red-700"
+            className={`flex w-full items-center justify-center gap-2 border-2 py-4 text-sm font-black uppercase tracking-wider text-white shadow-[4px_4px_0px_#0a0a0a] transition hover:-translate-y-0.5 ${
+              activeIsBridge
+                ? 'border-neutral-900 bg-neutral-900 hover:bg-red-600 hover:border-red-600'
+                : 'border-red-600 bg-red-600 hover:bg-red-700'
+            }`}
           >
             <BookOpen className="h-4 w-4" />
-            Learn Block →
+            {activeIsBridge ? 'Challenge River Bridge →' : 'Learn Block →'}
           </a>
 
           {canPracticeInfinite && (
