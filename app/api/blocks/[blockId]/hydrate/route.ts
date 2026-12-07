@@ -7,6 +7,7 @@ import {
   GoldMasteryData,
   LessonLevel,
   ReferenceSheetData,
+  PracticeQuestion,
 } from '@/db/schema';
 import { eq } from 'drizzle-orm';
 
@@ -101,20 +102,21 @@ export async function POST(
 Generate:
 1. "explainedSimply": 2-sentence ultra-clear summary of what this concept means in plain English.
 2. "referenceSheet": A quick-reference cheat sheet shown during Levels 1-2 (and locked during Levels 3-5):
-   - "formulas": Array of 2-4 exact formulas, equations, thresholds, or rule definitions (if non-mathematical, list formal rule definitions).
-   - "keyFacts": Array of 3-5 essential facts, numbers, or conditions to remember.
-   - "watchOuts": Array of 2-3 classic exam traps or common misconceptions.
+  - "formulas": Array of 2-4 exact formulas, equations, thresholds, or rule definitions (if non-mathematical, list formal rule definitions).
+  - "keyFacts": Array of 3-5 essential facts, numbers, or conditions to remember.
+  - "watchOuts": Array of 2-3 classic exam traps or common misconceptions.
 3. "levels": Exactly 5 progressive rounds. EVERY level MUST contain 7 to 8 distinct, high-signal questions (35-40 questions total across the 5 levels) so the learner genuinely masters the concept:
-   - Level 1 ("Core Intuition & Baseline" — Open Reference): 2-3 sentence plain-English intro + 7 baseline MCQs & True/False checks gauging initial understanding.
-   - Level 2 ("Rules, Formulas & Mechanics" — Open Reference): 3-4 sentence micro-lesson on exact rules/formulas + 7 questions testing definitions, thresholds, and direct calculations.
-   - Level 3 ("Worked Examples & Application" — Closed Book): Step-by-step worked example in the lesson card + 8 scenario questions applying the concept without the reference sheet.
-   - Level 4 ("Edge Cases & Exam Traps" — Closed Book): Micro-lesson on subtle distinctions and exceptions + 8 tricky exam-style MCQs.
-   - Level 5 ("Full Mastery Sprint" — Closed Book): Brief recap + 8 rapid-fire synthesis questions covering every angle of the concept.
+  - Level 1 ("Core Intuition & Baseline" — Open Reference): 2-3 sentence plain-English intro + 7 baseline MCQs & True/False checks gauging initial understanding.
+  - Level 2 ("Rules, Formulas & Mechanics" — Open Reference): 3-4 sentence micro-lesson on exact rules/formulas + 7 questions testing definitions, thresholds, and direct calculations.
+  - Level 3 ("Worked Examples & Application" — Closed Book): Step-by-step worked example in the lesson card + 8 scenario questions applying the concept without the reference sheet.
+  - Level 4 ("Edge Cases & Exam Traps" — Closed Book): Micro-lesson on subtle distinctions and exceptions + 8 tricky exam-style MCQs.
+  - Level 5 ("Full Mastery Sprint" — Closed Book): Brief recap + 8 synthesis questions where at least 5 MUST be "fill_in_blank" questions (with a clear "_____" blank in the prompt, "options": [], "correctIndex": 0, "placeholder": "Short answer...", and "acceptedAnswers": ["exact answer", "equivalent form"]) and 2-3 tough "scenario_mcq" questions.
 4. "goldMastery": { "scenarioPrompt": "Demanding synthesis challenge unlocked after Level 5", "rubricCriteria": ["Point 1", "Point 2", "Point 3"], "referenceSolution": "Complete ideal solution" }.
 
-Math Formatting Rule:
-- Wrap mathematical expressions in $...$ (e.g., $\alpha \cdot \beta = \sum_{i=1}^{n} \alpha_i \beta_i = \alpha^T \beta$, $\|\alpha\| = \sqrt{\alpha \cdot \alpha}$, $\cos\theta = \frac{\alpha \cdot \beta}{\|\alpha\|\|\beta\|}$). Never write raw un-delimited ASCII like _{i=1}^n or ||a||||b||.
-- Because your output is parsed as JSON, always double-escape LaTeX backslashes (e.g., "\\alpha", "\\frac{a}{b}", "\\sqrt{x}").
+Question Integrity & Math Formatting Rules:
+- Always output "explanation" BEFORE "correctIndex" and "acceptedAnswers" in every question object so you compute the exact arithmetic first and verify that options[correctIndex] or acceptedAnswers matches your explanation 100%.
+- Wrap mathematical expressions in $...$ (e.g., $\\alpha \\cdot \\beta = \\sum_{i=1}^{n} \\alpha_i \\beta_i = \\alpha^T \\beta$, $\\|\\alpha\\| = \\sqrt{\\alpha \\cdot \\alpha}$, $\\cos\\theta = \\frac{\\alpha \\cdot \\beta}{\\|\\alpha\\|\\|\\beta\\|}$). Never write raw un-delimited ASCII like _{i=1}^n or ||a||||b||.
+- Because your output is parsed as JSON, always double-escape LaTeX backslashes (e.g., "\\\\alpha", "\\\\frac{a}{b}", "\\\\sqrt{x}").
 
 Respond with ONLY raw valid JSON (no markdown fences):
 {
@@ -135,8 +137,25 @@ Respond with ONLY raw valid JSON (no markdown fences):
           "type": "mcq",
           "prompt": "...",
           "options": ["Option A", "Option B", "Option C", "Option D"],
+          "explanation": "Step-by-step verification",
+          "correctIndex": 0
+        }
+      ]
+    },
+    {
+      "levelNumber": 5,
+      "stageTitle": "Full Mastery Sprint",
+      "biteSizedLesson": "...",
+      "keyTakeaway": "...",
+      "questions": [
+        {
+          "type": "fill_in_blank",
+          "prompt": "If $A$ is orthogonal, then $A^{-1} = $ _____.",
+          "options": [],
+          "explanation": "By definition of an orthogonal matrix, $A^T A = I$, so $A^{-1} = A^T$.",
           "correctIndex": 0,
-          "explanation": "..."
+          "acceptedAnswers": ["A^T", "A transpose"],
+          "placeholder": "e.g. A^T"
         }
       ]
     }
@@ -206,21 +225,39 @@ Respond with ONLY raw valid JSON (no markdown fences):
     };
 
     const safeLevels: LessonLevel[] = Array.isArray(generated.levels)
-      ? generated.levels.slice(0, 5).map((lvl, idx) => ({
-          levelNumber: idx + 1,
-          stageTitle: String(lvl.stageTitle || `Level ${idx + 1}`),
-          biteSizedLesson: String(lvl.biteSizedLesson || ''),
-          keyTakeaway: String(lvl.keyTakeaway || ''),
-          questions: Array.isArray(lvl.questions)
-            ? lvl.questions.map((q) => ({
-                type: q.type || 'mcq',
-                prompt: String(q.prompt || ''),
-                options: Array.isArray(q.options) ? q.options.map(String) : ['True', 'False'],
-                correctIndex: Number(q.correctIndex ?? 0),
-                explanation: String(q.explanation || ''),
-              }))
-            : [],
-        }))
+      ? generated.levels.slice(0, 5).map((lvl, idx) => {
+          const levelNum = idx + 1;
+          return {
+            levelNumber: levelNum,
+            stageTitle: String(lvl.stageTitle || `Level ${levelNum}`),
+            biteSizedLesson: String(lvl.biteSizedLesson || ''),
+            keyTakeaway: String(lvl.keyTakeaway || ''),
+            questions: Array.isArray(lvl.questions)
+              ? lvl.questions.map((q: PracticeQuestion) => {
+                  const isFillBlank =
+                    levelNum === 5 &&
+                    (q.type === 'fill_in_blank' ||
+                      (Array.isArray(q.acceptedAnswers) && q.acceptedAnswers.length > 0));
+
+                  return {
+                    type: isFillBlank ? 'fill_in_blank' : q.type || 'mcq',
+                    prompt: String(q.prompt || ''),
+                    options: isFillBlank
+                      ? []
+                      : Array.isArray(q.options) && q.options.length > 0
+                      ? q.options.map(String)
+                      : ['True', 'False'],
+                    correctIndex: Number(q.correctIndex ?? 0),
+                    acceptedAnswers: Array.isArray(q.acceptedAnswers)
+                      ? q.acceptedAnswers.map(String)
+                      : undefined,
+                    placeholder: q.placeholder ? String(q.placeholder) : undefined,
+                    explanation: String(q.explanation || ''),
+                  };
+                })
+              : [],
+          };
+        })
       : [];
 
     const safePracticeSet: PracticeSetData = {
