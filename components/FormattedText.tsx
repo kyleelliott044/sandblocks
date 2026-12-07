@@ -1,4 +1,5 @@
 import React from 'react';
+import katex from 'katex';
 
 function normalizeToString(value: unknown): string {
   if (!value) return '';
@@ -14,214 +15,85 @@ function normalizeToString(value: unknown): string {
   return String(value);
 }
 
-/** Converts common LaTeX macros into clean Unicode symbols before rendering */
-function cleanLatexCommands(expr: string): string {
+/** Normalizes raw ASCII/Unicode math from legacy cached blocks into valid LaTeX */
+function toValidLatex(expr: string): string {
   return expr
-    .replace(/\\sum/g, '∑')
-    .replace(/\\prod/g, '∏')
-    .replace(/\\int/g, '∫')
-    .replace(/\\cdot/g, '·')
-    .replace(/\\times/g, '×')
-    .replace(/\\perp/g, '⊥')
-    .replace(/\\iff/g, '⇔')
-    .replace(/\\implies/g, '⇒')
-    .replace(/\\to|\\rightarrow/g, '→')
-    .replace(/\\le|\\leq/g, '≤')
-    .replace(/\\ge|\\geq/g, '≥')
-    .replace(/\\neq|\\ne/g, '≠')
-    .replace(/\\in/g, '∈')
-    .replace(/\\mathbb\{R\}/g, 'ℝ')
-    .replace(/\\mathbb\{C\}/g, 'ℂ')
-    .replace(/\\mathbb\{N\}/g, 'ℕ')
-    .replace(/\\mathbb\{Z\}/g, 'ℤ')
-    .replace(/\\alpha/g, 'α')
-    .replace(/\\beta/g, 'β')
-    .replace(/\\gamma/g, 'γ')
-    .replace(/\\lambda/g, 'λ')
-    .replace(/\\mu/g, 'μ')
-    .replace(/\\theta/g, 'θ')
-    .replace(/\\sigma/g, 'σ')
-    .replace(/\\Sigma/g, '∑')
-    .replace(/\\operatorname\{([^}]+)\}/g, '$1')
-    .replace(/\\text\{([^}]+)\}/g, '$1')
-    .replace(/\\left\|/g, '‖')
-    .replace(/\\right\|/g, '‖')
-    .replace(/\|\|/g, '‖')
-    .replace(/<=>/g, '⇔')
-    .replace(/->/g, '→')
-    .replace(/!=/g, '≠')
-    .replace(/<=/g, '≤')
-    .replace(/>=/g, '≥');
+    .replace(/∑/g, '\\sum')
+    .replace(/∏/g, '\\prod')
+    .replace(/∫/g, '\\int')
+    .replace(/·/g, '\\cdot ')
+    .replace(/×/g, '\\times ')
+    .replace(/⊥/g, '\\perp ')
+    .replace(/⇔/g, '\\iff ')
+    .replace(/⇒/g, '\\implies ')
+    .replace(/→/g, '\\to ')
+    .replace(/≤/g, '\\le ')
+    .replace(/≥/g, '\\ge ')
+    .replace(/≠/g, '\\neq ')
+    .replace(/∈/g, '\\in ')
+    .replace(/ℝ/g, '\\mathbb{R}')
+    .replace(/α/g, '\\alpha ')
+    .replace(/β/g, '\\beta ')
+    .replace(/γ/g, '\\gamma ')
+    .replace(/λ/g, '\\lambda ')
+    .replace(/μ/g, '\\mu ')
+    .replace(/θ/g, '\\theta ')
+    .replace(/σ/g, '\\sigma ')
+    .replace(/√\(([^()]+)\)/g, '\\sqrt{$1}')
+    .replace(/\|\|([^|]+)\|\|/g, '\\|$1\\|')
+    .replace(/\(([^()]+)\)\s*\/\s*\(([^()]+)\)/g, '\\frac{$1}{$2}')
+    .replace(/\(([^()/]+)\s+\/\s+([^()/]+)\)/g, '\\left(\\frac{$1}{$2}\\right)')
+    .replace(/proj_([a-zA-Z\\]+)/g, '\\operatorname{proj}_{$1}')
+    .replace(/<=>/g, '\\iff ')
+    .replace(/->/g, '\\to ')
+    .replace(/!=/g, '\\neq ')
+    .replace(/<=/g, '\\le ')
+    .replace(/>=/g, '\\ge ');
 }
 
-/** Renders subscripts (_{...} or _x) and superscripts (^{...} or ^x) cleanly */
-function renderSubSup(text: string, keyPrefix: string): React.ReactNode[] {
-  const tokenRegex = /(_\{[^}]+\}|_[a-zA-Z0-9α-ωΑ-Ω]+|\^\{[^}]+\}|\^[a-zA-Z0-9α-ωΑ-Ω+-]+)/g;
-  const parts = text.split(tokenRegex);
-
-  return parts.map((part, idx) => {
-    if (!part) return null;
-
-    if (part.startsWith('_{') && part.endsWith('}')) {
-      return (
-        <sub key={`${keyPrefix}-${idx}`} className="text-[0.75em] leading-none">
-          {part.slice(2, -1)}
-        </sub>
-      );
-    }
-    if (part.startsWith('_') && part.length > 1) {
-      return (
-        <sub key={`${keyPrefix}-${idx}`} className="text-[0.75em] leading-none">
-          {part.slice(1)}
-        </sub>
-      );
-    }
-    if (part.startsWith('^{') && part.endsWith('}')) {
-      return (
-        <sup key={`${keyPrefix}-${idx}`} className="text-[0.75em] leading-none">
-          {part.slice(2, -1)}
-        </sup>
-      );
-    }
-    if (part.startsWith('^') && part.length > 1) {
-      return (
-        <sup key={`${keyPrefix}-${idx}`} className="text-[0.75em] leading-none">
-          {part.slice(1)}
-        </sup>
-      );
-    }
-
-    return <React.Fragment key={`${keyPrefix}-${idx}`}>{part}</React.Fragment>;
-  });
+function renderKatexHtml(latex: string, displayMode: boolean): string {
+  try {
+    return katex.renderToString(toValidLatex(latex), {
+      displayMode,
+      throwOnError: false,
+      strict: false,
+    });
+  } catch {
+    return latex;
+  }
 }
 
-/** Stacked fraction component with horizontal fraction bar */
-function StackedFraction({
-  numerator,
-  denominator,
-  keyPrefix,
-}: {
-  numerator: string;
-  denominator: string;
-  keyPrefix: string;
-}) {
-  return (
-    <span className="mx-1 inline-flex flex-col items-center align-middle text-[0.88em] leading-tight">
-      <span className="border-b border-current px-1 pb-0.5 text-center">
-        {renderSubSup(numerator.trim(), `${keyPrefix}-num`)}
-      </span>
-      <span className="px-1 pt-0.5 text-center">
-        {renderSubSup(denominator.trim(), `${keyPrefix}-den`)}
-      </span>
-    </span>
+/** Auto-wraps un-delimited math lines (e.g. legacy cached Reference Sheet formulas) in $...$ */
+function autoWrapLegacyMath(text: string): string {
+  if (text.includes('$')) return text;
+
+  // If the entire line is a formula (contains = or ⇔ with math symbols/operators)
+  const hasMathSymbols = /[∑√⊥⇔·αβγλμθ]|_\{|\^[a-zA-Z0-9]|\|\|/.test(text);
+  const wordCount = text.replace(/[^a-zA-Z\s]/g, '').trim().split(/\s+/).filter(Boolean).length;
+
+  if (hasMathSymbols && wordCount <= 4 && !text.endsWith('.')) {
+    return `$${text}$`;
+  }
+
+  // Otherwise wrap inline math tokens inside prose sentences
+  return text.replace(
+    /(\|\|[^|]+\|\|(?:\^[0-9]+)?|√\([^()]+\)|proj_[a-zA-Zα-ωΑ-Ω]+\s*[a-zA-Zα-ωΑ-Ω]+|[a-zA-Zα-ωΑ-Ω0-9()·⊥⇔+\-*/=^_{}|\\]+(?:[_^=·⊥⇔/]|∑|√)[a-zA-Zα-ωΑ-Ω0-9()·⊥⇔+\-*/=^_{}|\\]*)/g,
+    (match) => {
+      if (/^[a-zA-Z-]+$/.test(match)) return match;
+      return `$${match}$`;
+    }
   );
 }
 
-/** Parses fractions (\frac{a}{b}, (a) / (b), (a / b), 1/2) and square roots before sub/superscripts */
-function renderMathTokens(raw: string, keyPrefix: string): React.ReactNode[] {
-  const cleaned = cleanLatexCommands(raw);
-
-  // Match:
-  // 1. \frac{num}{den}
-  // 2. \sqrt{expr} or √(expr)
-  // 3. (numerator) / (denominator) e.g. (α·β) / (‖α‖‖β‖)
-  // 4. (numerator / denominator) inside single parens e.g. (α·β / α·α)
-  // 5. Simple numeric/symbolic fraction like 1/2, 1/√2, a/b (excluding dates/URLs)
-  const structureRegex =
-    /(\\frac\{[^{}]+\}\{[^{}]+\}|\\sqrt\{[^{}]+\}|√\([^()]+\)|\([^()]+\)\s*\/\s*\([^()]+\)|\([^()/]+\s+\/\s+[^()/]+\)|(?<![\w/])(?:[0-9]+|[a-zA-Zα-ωΑ-Ω])\/(?:√?[0-9]+|[a-zA-Zα-ωΑ-Ω])(?![\w/]))/g;
-
-  const segments = cleaned.split(structureRegex);
-
-  return segments.map((seg, idx) => {
-    if (!seg) return null;
-    const segKey = `${keyPrefix}-${idx}`;
-
-    // 1. \frac{num}{den}
-    const latexFrac = seg.match(/^\\frac\{([^{}]+)\}\{([^{}]+)\}$/);
-    if (latexFrac) {
-      return (
-        <StackedFraction
-          key={segKey}
-          numerator={latexFrac[1]}
-          denominator={latexFrac[2]}
-          keyPrefix={segKey}
-        />
-      );
-    }
-
-    // 2. \sqrt{expr} or √(expr) -> radical with overline bar
-    const sqrtMatch = seg.match(/^(?:\\sqrt\{([^{}]+)\}|√\(([^()]+)\))$/);
-    if (sqrtMatch) {
-      const inner = sqrtMatch[1] ?? sqrtMatch[2];
-      return (
-        <span key={segKey} className="inline-flex items-baseline">
-          <span className="mr-0.5">√</span>
-          <span className="border-t border-current px-0.5">
-            {renderSubSup(inner, `${segKey}-sqrt`)}
-          </span>
-        </span>
-      );
-    }
-
-    // 3. (numerator) / (denominator)
-    const parenPairFrac = seg.match(/^\(([^()]+)\)\s*\/\s*\(([^()]+)\)$/);
-    if (parenPairFrac) {
-      return (
-        <StackedFraction
-          key={segKey}
-          numerator={parenPairFrac[1]}
-          denominator={parenPairFrac[2]}
-          keyPrefix={segKey}
-        />
-      );
-    }
-
-    // 4. (numerator / denominator) -> wrapped in outer parentheses with stacked fraction inside
-    const singleParenFrac = seg.match(/^\(([^()/]+)\s+\/\s+([^()/]+)\)$/);
-    if (singleParenFrac) {
-      return (
-        <span key={segKey} className="inline-flex items-center">
-          <span>(</span>
-          <StackedFraction
-            numerator={singleParenFrac[1]}
-            denominator={singleParenFrac[2]}
-            keyPrefix={segKey}
-          />
-          <span>)</span>
-        </span>
-      );
-    }
-
-    // 5. Simple token fraction like 1/2 or 1/√2
-    const simpleFrac = seg.match(/^([0-9]+|[a-zA-Zα-ωΑ-Ω])\/(√?[0-9]+|[a-zA-Zα-ωΑ-Ω])$/);
-    if (simpleFrac) {
-      return (
-        <StackedFraction
-          key={segKey}
-          numerator={simpleFrac[1]}
-          denominator={simpleFrac[2]}
-          keyPrefix={segKey}
-        />
-      );
-    }
-
-    return (
-      <React.Fragment key={segKey}>
-        {renderSubSup(seg, segKey)}
-      </React.Fragment>
-    );
-  });
-}
-
 function parseInline(text: string): React.ReactNode[] {
-  const safeText = normalizeToString(text);
+  const safeText = autoWrapLegacyMath(normalizeToString(text));
   const parts = safeText.split(/(\*\*[^*]+\*\*|`[^`]+`|\$[^$]+\$)/g);
 
   return parts.map((part, idx) => {
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return (
         <strong key={idx} className="font-extrabold text-neutral-950">
-          {renderMathTokens(part.slice(2, -2), `b-${idx}`)}
+          {parseInline(part.slice(2, -2))}
         </strong>
       );
     }
@@ -236,21 +108,17 @@ function parseInline(text: string): React.ReactNode[] {
       );
     }
     if (part.startsWith('$') && part.endsWith('$') && part.length > 2) {
+      const html = renderKatexHtml(part.slice(1, -1), false);
       return (
         <span
           key={idx}
-          className="font-serif text-[1.03em] tracking-normal text-neutral-950"
-        >
-          {renderMathTokens(part.slice(1, -1), `m-${idx}`)}
-        </span>
+          className="inline-block align-baseline text-neutral-950"
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
       );
     }
 
-    return (
-      <React.Fragment key={idx}>
-        {renderMathTokens(part, `t-${idx}`)}
-      </React.Fragment>
-    );
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
   });
 }
 
@@ -277,13 +145,13 @@ export default function FormattedText({
         if (!line) return null;
 
         if (line.startsWith('$$') && line.endsWith('$$') && line.length > 4) {
+          const html = renderKatexHtml(line.slice(2, -2), true);
           return (
             <div
               key={i}
-              className="my-2 overflow-x-auto border-l-2 border-red-600 bg-neutral-50 px-4 py-2.5 font-serif text-base text-neutral-950"
-            >
-              {renderMathTokens(line.slice(2, -2), `disp-${i}`)}
-            </div>
+              className="my-2 overflow-x-auto border-l-2 border-red-600 bg-neutral-50 px-4 py-2.5 text-neutral-950"
+              dangerouslySetInnerHTML={{ __html: html }}
+            />
           );
         }
 
