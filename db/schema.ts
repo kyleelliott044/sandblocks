@@ -17,8 +17,17 @@ export type PracticeQuestion = {
   explanation: string;
 };
 
-export type PracticeSetData = {
+export type LessonLevel = {
+  levelNumber: number; // 1..5
+  stageTitle: string;
+  biteSizedLesson: string;
+  keyTakeaway: string;
   questions: PracticeQuestion[];
+};
+
+export type PracticeSetData = {
+  levels?: LessonLevel[];
+  questions?: PracticeQuestion[]; // Backward-compatible fallback
 };
 
 export type GoldMasteryData = {
@@ -50,12 +59,13 @@ export const blocks = pgTable(
     gridY: integer('grid_y').notNull(),
     prerequisiteSlugs: jsonb('prerequisite_slugs').$type<string[]>().default([]).notNull(),
     isHydrated: boolean('is_hydrated').default(false).notNull(),
+    currentLevel: integer('current_level').default(1).notNull(),
     lessonMarkdown: text('lesson_markdown').default('').notNull(),
     examples: jsonb('examples').$type<string[]>().default([]).notNull(),
     explainedSimply: text('explained_simply').default('').notNull(),
     smallHurdle: jsonb('small_hurdle')
       .$type<PracticeSetData>()
-      .default({ questions: [] })
+      .default({ levels: [], questions: [] })
       .notNull(),
     largeHurdle: jsonb('large_hurdle')
       .$type<GoldMasteryData>()
