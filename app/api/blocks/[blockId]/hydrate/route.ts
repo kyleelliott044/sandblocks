@@ -212,7 +212,7 @@ Respond with ONLY raw valid JSON (no markdown fences):
       body: JSON.stringify({
         model: 'openai/gpt-oss-120b',
         temperature: 0.25,
-        max_completion_tokens: 14000,
+        max_completion_tokens: 6500,
         reasoning_effort: 'low',
         response_format: { type: 'json_object' },
         messages: [
