@@ -25,9 +25,16 @@ export type LessonLevel = {
   questions: PracticeQuestion[];
 };
 
+export type ReferenceSheetData = {
+  formulas: string[];
+  keyFacts: string[];
+  watchOuts: string[];
+};
+
 export type PracticeSetData = {
+  referenceSheet?: ReferenceSheetData;
   levels?: LessonLevel[];
-  questions?: PracticeQuestion[]; // Backward-compatible fallback
+  questions?: PracticeQuestion[];
 };
 
 export type GoldMasteryData = {
