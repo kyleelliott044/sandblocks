@@ -1,7 +1,22 @@
 import React from 'react';
 
+function normalizeToString(value: unknown): string {
+  if (!value) return '';
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => normalizeToString(item)).join('\n');
+  }
+  if (typeof value === 'object') {
+    return Object.entries(value as Record<string, unknown>)
+      .map(([k, v]) => `**${k}:** ${normalizeToString(v)}`)
+      .join('\n');
+  }
+  return String(value);
+}
+
 function parseInline(text: string): React.ReactNode[] {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  const safeText = normalizeToString(text);
+  const parts = safeText.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
   return parts.map((part, idx) => {
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return (
@@ -24,10 +39,11 @@ function parseInline(text: string): React.ReactNode[] {
   });
 }
 
-export default function FormattedText({ content }: { content: string }) {
-  if (!content) return null;
+export default function FormattedText({ content }: { content: unknown }) {
+  const safeContent = normalizeToString(content);
+  if (!safeContent) return null;
 
-  const lines = content.split('\n');
+  const lines = safeContent.split('\n');
 
   return (
     <div className="space-y-3 text-sm leading-relaxed text-neutral-800">
