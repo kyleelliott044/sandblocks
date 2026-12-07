@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
-import { blocks, courses, PracticeSetData, GoldMasteryData } from '@/db/schema';
+import { blocks, courses, PracticeSetData, GoldMasteryData, LessonLevel } from '@/db/schema';
 import { eq } from 'drizzle-orm';
 
 export const dynamic = 'force-dynamic';
@@ -36,36 +36,84 @@ export async function POST(
       return NextResponse.json({ error: 'Block not found' }, { status: 404 });
     }
 
+    const existingSmall =
+      typeof block.smallHurdle === 'string'
+        ? JSON.parse(block.smallHurdle)
+        : block.smallHurdle;
+
+    const existingLarge =
+      typeof block.largeHurdle === 'string'
+        ? JSON.parse(block.largeHurdle)
+        : block.largeHurdle;
+
+    // Return cached 5-level curriculum immediately if already hydrated
+    if (
+      block.isHydrated &&
+      Array.isArray(existingSmall?.levels) &&
+      existingSmall.levels.length >= 5
+    ) {
+      return NextResponse.json({
+        block: {
+          id: block.id,
+          courseId: block.courseId,
+          title: block.title,
+          gridX: Number(block.gridX),
+          gridY: Number(block.gridY),
+          currentLevel: Number(block.currentLevel ?? 1),
+          explainedSimply: block.explainedSimply || '',
+          smallHurdle: existingSmall,
+          largeHurdle: existingLarge || {
+            scenarioPrompt: '',
+            rubricCriteria: [],
+            referenceSolution: '',
+          },
+          status: block.status,
+          masteryScore: Number(block.masteryScore ?? 0),
+          lastFeedback: block.lastFeedback ?? null,
+        },
+      });
+    }
+
     const [course] = await db
       .select()
       .from(courses)
       .where(eq(courses.id, block.courseId));
 
-    const systemPrompt = `You are a master educator creating a concise, crystal-clear study module for ONE narrow concept tile in Sandblocks.
+    const systemPrompt = `You are designing a Duolingo-style 5-level micro-learning progression for ONE narrow, atomic concept in Sandblocks.
 
-Return ONLY raw valid JSON with these exact keys (no markdown fences):
+Instead of dumping a wall of text, slice this single concept into 5 progressive, bite-sized rounds:
+- Level 1 ("Core Intuition & Baseline"): Brief 2-sentence plain-English summary of what the concept means + 3 preliminary MCQs gauging baseline intuition.
+- Level 2 ("Mechanics & Rules"): Short 3-4 sentence micro-lesson introducing the core rule/formula + 3 targeted MCQs/True-False checks.
+- Level 3 ("Worked Example Walkthrough"): Concrete numerical or real-world example broken down step by step + 3 scenario questions testing the steps.
+- Level 4 ("Edge Cases & Traps"): Common exam traps, exceptions, or comparisons + 3 tricky MCQs.
+- Level 5 ("Full Concept Sprint"): 1-sentence recap + 4 rapid-fire mixed questions covering everything in Levels 1-4.
+
+Return ONLY raw valid JSON matching this exact structure (no markdown fences):
 {
-  "lessonMarkdown": "2-3 crisp paragraphs or bullet points explaining the concept clearly. Escape newlines as \\n.",
-  "examples": ["Concrete worked example 1", "Concrete worked example 2"],
-  "explainedSimply": "2-3 sentence plain-English mental model making the concept click intuitively.",
-  "practiceSet": {
-    "questions": [
-      {
-        "type": "mcq",
-        "prompt": "Question text",
-        "options": ["Option A", "Option B", "Option C", "Option D"],
-        "correctIndex": 0,
-        "explanation": "Why this answer is right"
-      }
-    ]
-  },
+  "explainedSimply": "2-sentence ultra-clear summary of what this concept means in plain English",
+  "levels": [
+    {
+      "levelNumber": 1,
+      "stageTitle": "Core Intuition & Baseline",
+      "biteSizedLesson": "Short 2-4 sentence bite-sized card (never a wall of text)",
+      "keyTakeaway": "1-sentence rule of thumb",
+      "questions": [
+        {
+          "type": "mcq",
+          "prompt": "Clear question",
+          "options": ["Option A", "Option B", "Option C", "Option D"],
+          "correctIndex": 0,
+          "explanation": "1-2 sentence explanation of why this is right"
+        }
+      ]
+    }
+  ],
   "goldMastery": {
-    "scenarioPrompt": "Applied synthesis question requiring complete command of this concept",
+    "scenarioPrompt": "Demanding synthesis challenge unlocked after Level 5 to prove zero knowledge gaps",
     "rubricCriteria": ["Point 1", "Point 2", "Point 3"],
     "referenceSolution": "Complete ideal explanation"
   }
-}
-Include 5 varied questions in practiceSet.questions mixing "mcq", "true_false" (2 options: ["True", "False"]), and "scenario_mcq".`;
+}`;
 
     const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
@@ -76,7 +124,7 @@ Include 5 varied questions in practiceSet.questions mixing "mcq", "true_false" (
       body: JSON.stringify({
         model: 'openai/gpt-oss-20b',
         temperature: 0.2,
-        max_completion_tokens: 4096,
+        max_completion_tokens: 6500,
         reasoning_effort: 'low',
         messages: [
           { role: 'system', content: systemPrompt },
@@ -105,28 +153,30 @@ Include 5 varied questions in practiceSet.questions mixing "mcq", "true_false" (
     const data = await response.json();
     const content = data.choices?.[0]?.message?.content || '';
     const generated = parseModelJson(content) as {
-      lessonMarkdown?: string;
-      examples?: string[];
       explainedSimply?: string;
-      practiceSet?: PracticeSetData;
+      levels?: LessonLevel[];
       goldMastery?: GoldMasteryData;
     };
 
-    const safeExamples = Array.isArray(generated.examples)
-      ? generated.examples.map(String)
+    const safeLevels: LessonLevel[] = Array.isArray(generated.levels)
+      ? generated.levels.slice(0, 5).map((lvl, idx) => ({
+          levelNumber: idx + 1,
+          stageTitle: String(lvl.stageTitle || `Level ${idx + 1}`),
+          biteSizedLesson: String(lvl.biteSizedLesson || ''),
+          keyTakeaway: String(lvl.keyTakeaway || ''),
+          questions: Array.isArray(lvl.questions)
+            ? lvl.questions.map((q) => ({
+                type: q.type || 'mcq',
+                prompt: String(q.prompt || ''),
+                options: Array.isArray(q.options) ? q.options.map(String) : ['True', 'False'],
+                correctIndex: Number(q.correctIndex ?? 0),
+                explanation: String(q.explanation || ''),
+              }))
+            : [],
+        }))
       : [];
 
-    const safePracticeSet: PracticeSetData = {
-      questions: Array.isArray(generated.practiceSet?.questions)
-        ? generated.practiceSet.questions.map((q) => ({
-            type: q.type || 'mcq',
-            prompt: String(q.prompt || ''),
-            options: Array.isArray(q.options) ? q.options.map(String) : ['True', 'False'],
-            correctIndex: Number(q.correctIndex ?? 0),
-            explanation: String(q.explanation || ''),
-          }))
-        : [],
-    };
+    const safePracticeSet: PracticeSetData = { levels: safeLevels };
 
     const safeGoldMastery: GoldMasteryData = {
       scenarioPrompt: String(generated.goldMastery?.scenarioPrompt || ''),
@@ -140,8 +190,7 @@ Include 5 varied questions in practiceSet.questions mixing "mcq", "true_false" (
       .update(blocks)
       .set({
         isHydrated: true,
-        lessonMarkdown: String(generated.lessonMarkdown || block.conceptScope),
-        examples: safeExamples,
+        lessonMarkdown: safeLevels.map((l) => l.biteSizedLesson).join('\n\n'),
         explainedSimply: String(generated.explainedSimply || ''),
         smallHurdle: safePracticeSet,
         largeHurdle: safeGoldMastery,
@@ -156,8 +205,7 @@ Include 5 varied questions in practiceSet.questions mixing "mcq", "true_false" (
         title: updated.title,
         gridX: Number(updated.gridX),
         gridY: Number(updated.gridY),
-        lessonMarkdown: updated.lessonMarkdown,
-        examples: safeExamples,
+        currentLevel: Number(updated.currentLevel ?? 1),
         explainedSimply: updated.explainedSimply,
         smallHurdle: safePracticeSet,
         largeHurdle: safeGoldMastery,
@@ -167,7 +215,7 @@ Include 5 varied questions in practiceSet.questions mixing "mcq", "true_false" (
       },
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Failed to generate block content';
+    const message = err instanceof Error ? err.message : 'Failed to generate block progression';
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
