@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { db } from '@/db';
-import { courses, blocks } from '@/db/schema';
+import { courses, blocks, CourseDomain, BlockTileType } from '@/db/schema';
 import { and, eq } from 'drizzle-orm';
 import BlockStudyClient from '@/components/BlockStudyClient';
 
@@ -40,6 +40,9 @@ export default async function BlockStudyPage({
     );
   }
 
+  const isBridge = block.tileType === 'bridge' || Number(block.gridX) === 2;
+  const minLevelsRequired = isBridge ? 2 : 5;
+
   const parsedExamples =
     typeof block.examples === 'string'
       ? JSON.parse(block.examples)
@@ -50,7 +53,7 @@ export default async function BlockStudyPage({
   const parsedSmall =
     typeof block.smallHurdle === 'string'
       ? JSON.parse(block.smallHurdle)
-      : block.smallHurdle || { questions: [] };
+      : block.smallHurdle || { levels: [], questions: [] };
 
   const parsedLarge =
     typeof block.largeHurdle === 'string'
@@ -61,21 +64,24 @@ export default async function BlockStudyPage({
           referenceSolution: '',
         };
 
+  const hasValidLevels =
+    Array.isArray(parsedSmall?.levels) &&
+    parsedSmall.levels.length >= minLevelsRequired &&
+    (parsedSmall.levels[0]?.questions?.length ?? 0) >= 5;
+
   return (
     <BlockStudyClient
       courseTitle={course.title}
-      initialNeedsHydration={
-        !block.isHydrated ||
-        !block.lessonMarkdown ||
-        !Array.isArray(parsedSmall?.questions) ||
-        parsedSmall.questions.length === 0
-      }
+      courseDomain={(course.domain as CourseDomain) || 'misc'}
+      initialNeedsHydration={!block.isHydrated || !hasValidLevels}
       block={{
         id: block.id,
         courseId: block.courseId,
         title: block.title,
+        tileType: (isBridge ? 'bridge' : 'standard') as BlockTileType,
         gridX: Number(block.gridX),
         gridY: Number(block.gridY),
+        currentLevel: Number(block.currentLevel ?? 1),
         lessonMarkdown: String(block.lessonMarkdown || ''),
         examples: parsedExamples,
         explainedSimply: String(block.explainedSimply || ''),
