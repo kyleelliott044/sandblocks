@@ -844,9 +844,34 @@ export default function BlockStudyClient({
             </div>
           )}
 
-          {/* PHASE B: ZERO-HAND-HOLDING ACTIVE RECALL DRILL */}
+    {/* PHASE B: ACTIVE RECALL DRILL (With Lesson/Example Drawer) */}
           {phase === 'quiz' && activeQuestion && (
             <div className="space-y-6 border-2 border-neutral-900 bg-white p-6 shadow-[6px_6px_0px_#0a0a0a] sm:p-8">
+              {currentLevelObj && (
+                <details className="border-2 border-neutral-900 bg-neutral-50">
+                  <summary className="cursor-pointer select-none px-4 py-2.5 text-xs font-black uppercase tracking-wider text-neutral-900 hover:bg-neutral-100">
+                    View Level {activeLevelNum} Lesson &amp; Example
+                  </summary>
+                  <div className="space-y-3 border-t-2 border-neutral-200 bg-white p-4 text-xs">
+                    {activeLevelNum === 1 && block.explainedSimply && (
+                      <div className="border border-red-200 bg-red-50/70 p-3">
+                        <div className="mb-1 text-[10px] font-black uppercase tracking-wider text-red-600">
+                          In Plain English
+                        </div>
+                        <FormattedText content={block.explainedSimply} />
+                      </div>
+                    )}
+                    <FormattedText content={currentLevelObj.biteSizedLesson} />
+                    {currentLevelObj.keyTakeaway && (
+                      <div className="border-l-4 border-red-600 bg-neutral-50 py-2 pl-3 pr-2 font-bold text-neutral-800">
+                        <span className="uppercase text-red-600">Key Takeaway: </span>
+                        {currentLevelObj.keyTakeaway}
+                      </div>
+                    )}
+                  </div>
+                </details>
+              )}
+
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs font-black uppercase tracking-wider">
                   <span className="text-neutral-500">
@@ -878,7 +903,7 @@ export default function BlockStudyClient({
                 <FormattedText content={activeQuestion.prompt} />
               </div>
 
-              {/* FINAL LEVEL FILL-IN-THE-BLANK INPUT vs MULTIPLE CHOICE */}
+            {/* FINAL LEVEL FILL-IN-THE-BLANK INPUT vs MULTIPLE CHOICE */}
               {currentIsFillBlank ? (
                 <div className="space-y-2">
                   <label className="block text-[11px] font-black uppercase tracking-wider text-neutral-500">
