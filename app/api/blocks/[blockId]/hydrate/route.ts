@@ -1,6 +1,13 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
-import { blocks, courses, PracticeSetData, GoldMasteryData, LessonLevel } from '@/db/schema';
+import {
+  blocks,
+  courses,
+  PracticeSetData,
+  GoldMasteryData,
+  LessonLevel,
+  ReferenceSheetData,
+} from '@/db/schema';
 import { eq } from 'drizzle-orm';
 
 export const dynamic = 'force-dynamic';
@@ -46,11 +53,12 @@ export async function POST(
         ? JSON.parse(block.largeHurdle)
         : block.largeHurdle;
 
-    // Return cached 5-level curriculum immediately if already hydrated
+    // Return cached 5-level curriculum if it already has 5 levels with 6+ questions per level
     if (
       block.isHydrated &&
       Array.isArray(existingSmall?.levels) &&
-      existingSmall.levels.length >= 5
+      existingSmall.levels.length >= 5 &&
+      (existingSmall.levels[0]?.questions?.length ?? 0) >= 6
     ) {
       return NextResponse.json({
         block: {
@@ -79,39 +87,51 @@ export async function POST(
       .from(courses)
       .where(eq(courses.id, block.courseId));
 
-    const systemPrompt = `You are designing a Duolingo-style 5-level micro-learning progression for ONE narrow, atomic concept in Sandblocks.
+    const systemPrompt = `You are designing a thorough, Duolingo-style 5-level micro-learning curriculum for ONE narrow, atomic concept in Sandblocks.
 
-Instead of dumping a wall of text, slice this single concept into 5 progressive, bite-sized rounds:
-- Level 1 ("Core Intuition & Baseline"): Brief 2-sentence plain-English summary of what the concept means + 3 preliminary MCQs gauging baseline intuition.
-- Level 2 ("Mechanics & Rules"): Short 3-4 sentence micro-lesson introducing the core rule/formula + 3 targeted MCQs/True-False checks.
-- Level 3 ("Worked Example Walkthrough"): Concrete numerical or real-world example broken down step by step + 3 scenario questions testing the steps.
-- Level 4 ("Edge Cases & Traps"): Common exam traps, exceptions, or comparisons + 3 tricky MCQs.
-- Level 5 ("Full Concept Sprint"): 1-sentence recap + 4 rapid-fire mixed questions covering everything in Levels 1-4.
+Generate:
+1. "explainedSimply": 2-sentence ultra-clear summary of what this concept means in plain English.
+2. "referenceSheet": A quick-reference cheat sheet shown during Levels 1-2 (and locked during Levels 3-5):
+   - "formulas": Array of 2-4 exact formulas, equations, thresholds, or rule definitions (if non-mathematical, list formal rule definitions).
+   - "keyFacts": Array of 3-5 essential facts, numbers, or conditions to remember.
+   - "watchOuts": Array of 2-3 classic exam traps or common misconceptions.
+3. "levels": Exactly 5 progressive rounds. EVERY level MUST contain 7 to 8 distinct, high-signal questions (35-40 questions total across the 5 levels) so the learner genuinely masters the concept:
+   - Level 1 ("Core Intuition & Baseline" — Open Reference): 2-3 sentence plain-English intro + 7 baseline MCQs & True/False checks gauging initial understanding.
+   - Level 2 ("Rules, Formulas & Mechanics" — Open Reference): 3-4 sentence micro-lesson on exact rules/formulas + 7 questions testing definitions, thresholds, and direct calculations.
+   - Level 3 ("Worked Examples & Application" — Closed Book): Step-by-step worked example in the lesson card + 8 scenario questions applying the concept without the reference sheet.
+   - Level 4 ("Edge Cases & Exam Traps" — Closed Book): Micro-lesson on subtle distinctions and exceptions + 8 tricky exam-style MCQs.
+   - Level 5 ("Full Mastery Sprint" — Closed Book): Brief recap + 8 rapid-fire synthesis questions covering every angle of the concept.
+4. "goldMastery": { "scenarioPrompt": "Demanding synthesis challenge unlocked after Level 5", "rubricCriteria": ["Point 1", "Point 2", "Point 3"], "referenceSolution": "Complete ideal solution" }.
 
-Return ONLY raw valid JSON matching this exact structure (no markdown fences):
+Respond with ONLY raw valid JSON (no markdown fences):
 {
-  "explainedSimply": "2-sentence ultra-clear summary of what this concept means in plain English",
+  "explainedSimply": "...",
+  "referenceSheet": {
+    "formulas": ["..."],
+    "keyFacts": ["..."],
+    "watchOuts": ["..."]
+  },
   "levels": [
     {
       "levelNumber": 1,
       "stageTitle": "Core Intuition & Baseline",
-      "biteSizedLesson": "Short 2-4 sentence bite-sized card (never a wall of text)",
-      "keyTakeaway": "1-sentence rule of thumb",
+      "biteSizedLesson": "...",
+      "keyTakeaway": "...",
       "questions": [
         {
           "type": "mcq",
-          "prompt": "Clear question",
+          "prompt": "...",
           "options": ["Option A", "Option B", "Option C", "Option D"],
           "correctIndex": 0,
-          "explanation": "1-2 sentence explanation of why this is right"
+          "explanation": "..."
         }
       ]
     }
   ],
   "goldMastery": {
-    "scenarioPrompt": "Demanding synthesis challenge unlocked after Level 5 to prove zero knowledge gaps",
-    "rubricCriteria": ["Point 1", "Point 2", "Point 3"],
-    "referenceSolution": "Complete ideal explanation"
+    "scenarioPrompt": "...",
+    "rubricCriteria": ["..."],
+    "referenceSolution": "..."
   }
 }`;
 
@@ -122,9 +142,9 @@ Return ONLY raw valid JSON matching this exact structure (no markdown fences):
         Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
       },
       body: JSON.stringify({
-        model: 'openai/gpt-oss-20b',
-        temperature: 0.2,
-        max_completion_tokens: 6500,
+        model: 'openai/gpt-oss-120b',
+        temperature: 0.25,
+        max_completion_tokens: 14000,
         reasoning_effort: 'low',
         messages: [
           { role: 'system', content: systemPrompt },
@@ -154,8 +174,21 @@ Return ONLY raw valid JSON matching this exact structure (no markdown fences):
     const content = data.choices?.[0]?.message?.content || '';
     const generated = parseModelJson(content) as {
       explainedSimply?: string;
+      referenceSheet?: ReferenceSheetData;
       levels?: LessonLevel[];
       goldMastery?: GoldMasteryData;
+    };
+
+    const safeReferenceSheet: ReferenceSheetData = {
+      formulas: Array.isArray(generated.referenceSheet?.formulas)
+        ? generated.referenceSheet.formulas.map(String)
+        : [],
+      keyFacts: Array.isArray(generated.referenceSheet?.keyFacts)
+        ? generated.referenceSheet.keyFacts.map(String)
+        : [],
+      watchOuts: Array.isArray(generated.referenceSheet?.watchOuts)
+        ? generated.referenceSheet.watchOuts.map(String)
+        : [],
     };
 
     const safeLevels: LessonLevel[] = Array.isArray(generated.levels)
@@ -176,7 +209,10 @@ Return ONLY raw valid JSON matching this exact structure (no markdown fences):
         }))
       : [];
 
-    const safePracticeSet: PracticeSetData = { levels: safeLevels };
+    const safePracticeSet: PracticeSetData = {
+      referenceSheet: safeReferenceSheet,
+      levels: safeLevels,
+    };
 
     const safeGoldMastery: GoldMasteryData = {
       scenarioPrompt: String(generated.goldMastery?.scenarioPrompt || ''),
