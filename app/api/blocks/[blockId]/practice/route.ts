@@ -149,6 +149,7 @@ Rules:
 - Output "explanation" BEFORE "correctIndex" and "acceptedAnswers" in every question object so you compute the exact arithmetic first and verify the answer matches your explanation 100%.
 - Wrap math in $...$ and double-escape all LaTeX backslashes in JSON strings (e.g. "\\\\alpha", "\\\\frac{1}{2}").
 - Do NOT repeat or copy any question in "avoidPrompts".
+- All 4 MCQ options MUST be distinct and mathematically inequivalent (never repeat the same option or put both "$3$" and "$\\sqrt{9}$" as separate choices). Always wrap math in options with $...$ (e.g. "$\\sqrt{9}$", not "\\sqrt{9}").
 
 Respond with ONLY raw valid JSON:
 {
