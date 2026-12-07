@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
@@ -22,15 +22,23 @@ import {
   EyeOff,
   Infinity as InfinityIcon,
   Flag,
+  Shield,
 } from 'lucide-react';
 import FormattedText from '@/components/FormattedText';
 import { advanceBlockLevel, evaluateGoldMastery } from '@/app/actions/hurdles';
-import type { PracticeSetData, GoldMasteryData, PracticeQuestion } from '@/db/schema';
+import type {
+  PracticeSetData,
+  GoldMasteryData,
+  PracticeQuestion,
+  CourseDomain,
+  BlockTileType,
+} from '@/db/schema';
 
 export type HydratedBlockData = {
   id: number;
   courseId: number;
   title: string;
+  tileType?: BlockTileType;
   gridX: number;
   gridY: number;
   currentLevel?: number;
@@ -42,6 +50,13 @@ export type HydratedBlockData = {
   status: string;
   masteryScore: number;
   lastFeedback: string | null;
+};
+
+const DOMAIN_LABELS: Record<CourseDomain, string> = {
+  math: 'Math',
+  econ: 'Econ',
+  finance: 'Finance',
+  misc: 'Miscellaneous',
 };
 
 /** Normalizes student fill-in-the-blank input & accepted answers for fair comparison */
@@ -85,10 +100,12 @@ function checkFillBlankMatch(userInput: string, q: PracticeQuestion): boolean {
 
 export default function BlockStudyClient({
   courseTitle,
+  courseDomain = 'misc',
   block: initialBlock,
   initialNeedsHydration = false,
 }: {
   courseTitle: string;
+  courseDomain?: CourseDomain;
   block: HydratedBlockData;
   initialNeedsHydration?: boolean;
 }) {
@@ -99,15 +116,18 @@ export default function BlockStudyClient({
   const [hydrating, setHydrating] = useState<boolean>(initialNeedsHydration);
   const [hydrateError, setHydrateError] = useState<string | null>(null);
 
+  const isBridge = block.tileType === 'bridge' || block.gridX === 2;
+  const loadedLevels = block.smallHurdle?.levels ?? [];
+  const totalLevels = loadedLevels.length > 0 ? loadedLevels.length : isBridge ? 3 : 5;
+
   const [activeLevelNum, setActiveLevelNum] = useState<number>(
-    Math.min(5, Math.max(1, initialBlock.currentLevel ?? 1))
+    Math.min(totalLevels, Math.max(1, initialBlock.currentLevel ?? 1))
   );
   const [phase, setPhase] = useState<
     'lesson' | 'quiz' | 'round_complete' | 'gold' | 'infinite_practice'
   >('lesson');
-  const [showLessonDrawer, setShowLessonDrawer] = useState<boolean>(false);
 
-  // Standard 1-5 level quiz state
+  // Standard level quiz state
   const [questionQueue, setQuestionQueue] = useState<PracticeQuestion[]>([]);
   const [queueIdx, setQueueIdx] = useState<number>(0);
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
@@ -118,6 +138,7 @@ export default function BlockStudyClient({
   const [totalAttempts, setTotalAttempts] = useState<number>(0);
   const [savingProgress, setSavingProgress] = useState<boolean>(false);
   const [replacingQuestion, setReplacingQuestion] = useState<boolean>(false);
+  const [queuingTwin, setQueuingTwin] = useState<boolean>(false);
 
   // Infinite Practice state
   const [infiniteQueue, setInfiniteQueue] = useState<PracticeQuestion[]>([]);
@@ -196,8 +217,10 @@ export default function BlockStudyClient({
         }
         if (!cancelled && data.block) {
           setBlock(data.block);
+          const hydratedCount =
+            data.block.smallHurdle?.levels?.length || (isBridge ? 3 : 5);
           const finished =
-            (data.block.currentLevel ?? 1) > 5 ||
+            (data.block.currentLevel ?? 1) > hydratedCount ||
             data.block.status === 'cleared' ||
             data.block.status === 'small_cleared' ||
             data.block.status === 'gold' ||
@@ -206,9 +229,12 @@ export default function BlockStudyClient({
           if (wantsPracticeOnLoad && finished) {
             await fetchInfinitePracticeBatch(data.block.id, [], true);
           } else {
-            const lvl = Math.min(5, Math.max(1, Number(data.block.currentLevel ?? 1)));
+            const lvl = Math.min(
+              hydratedCount,
+              Math.max(1, Number(data.block.currentLevel ?? 1))
+            );
             setActiveLevelNum(lvl);
-            if ((data.block.currentLevel ?? 1) > 5) {
+            if ((data.block.currentLevel ?? 1) > hydratedCount) {
               setPhase('gold');
             }
           }
@@ -228,7 +254,367 @@ export default function BlockStudyClient({
     return () => {
       cancelled = true;
     };
-  }, [initialBlock.id, initialNeedsHydration, wantsPracticeOnLoad]);
+  }, [initialBlock.id, initialNeedsHydration, wantsPracticeOnLoad, isBridge]);
+
+  const levels = block.smallHurdle?.levels ?? [];
+  const refSheet = block.smallHurdle?.referenceSheet;
+  const effectiveTotalLevels = levels.length > 0 ? levels.length : isBridge ? 3 : 5;
+  const currentLevelObj =
+    levels.find((l) => l.levelNumber === activeLevelNum) || levels[0];
+  const unlockedUpTo = Number(block.currentLevel ?? 1);
+  const allLevelsDone =
+    unlockedUpTo > effectiveTotalLevels ||
+    block.status === 'cleared' ||
+    block.status === 'small_cleared' ||
+    block.status === 'gold' ||
+    block.status === 'mastered';
+  const isGold =
+    block.status === 'gold' || block.status === 'mastered' || goldResult?.passed === true;
+
+  // Bridge tiles: Level 1 open reference, Levels 2-3 closed book. Standard tiles: Levels 1-2 open, Levels 3-5 closed book.
+  const openReferenceMaxLevel = isBridge ? 1 : 2;
+  const isReferenceAllowed =
+    phase !== 'gold' &&
+    phase !== 'infinite_practice' &&
+    activeLevelNum <= openReferenceMaxLevel;
+
+  const isFillBlankQuestion = useCallback(
+    (q?: PracticeQuestion): boolean => {
+      if (!q) return false;
+      return (
+        activeLevelNum === effectiveTotalLevels &&
+        (q.type === 'fill_in_blank' || !q.options || q.options.length === 0)
+      );
+    },
+    [activeLevelNum, effectiveTotalLevels]
+  );
+
+  /** Generates a brand-new Twin Problem testing the same trap when the learner misses */
+  const enqueueTwinProblem = useCallback(
+    async (
+      missedQ: PracticeQuestion,
+      targetQueue: 'level' | 'infinite',
+      isFinalFillBlank: boolean
+    ) => {
+      setQueuingTwin(true);
+      try {
+        const res = await fetch(`/api/blocks/${block.id}/practice`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            count: 1,
+            levelNumber: targetQueue === 'level' ? activeLevelNum : null,
+            preferredType: isFinalFillBlank ? 'fill_in_blank' : 'mcq',
+            twinForPrompt: missedQ.prompt,
+            twinExplanation: missedQ.explanation,
+            recentPrompts:
+              targetQueue === 'level'
+                ? questionQueue.map((q) => q.prompt)
+                : seenPrompts,
+          }),
+        });
+        const data = await res.json();
+        const twin: PracticeQuestion | undefined = data.questions?.[0];
+        const nextItem = twin || missedQ;
+
+        if (targetQueue === 'level') {
+          setQuestionQueue((prev) => [...prev, nextItem]);
+        } else {
+          setInfiniteQueue((prev) => [...prev, nextItem]);
+          if (twin) setSeenPrompts((prev) => [...prev, twin.prompt]);
+        }
+      } catch {
+        // Fallback to original question only if twin API call fails
+        if (targetQueue === 'level') {
+          setQuestionQueue((prev) => [...prev, missedQ]);
+        } else {
+          setInfiniteQueue((prev) => [...prev, missedQ]);
+        }
+      } finally {
+        setQueuingTwin(false);
+      }
+    },
+    [block.id, activeLevelNum, questionQueue, seenPrompts]
+  );
+
+  function startRoundQuiz() {
+    const qs = currentLevelObj?.questions ?? [];
+    setQuestionQueue(qs);
+    setQueueIdx(0);
+    setSelectedOption(null);
+    setBlankInput('');
+    setAnswered(false);
+    setLastAnswerCorrect(false);
+    setFirstTryCorrect(0);
+    setTotalAttempts(0);
+    setPhase('quiz');
+  }
+
+  const handleCheckAnswer = useCallback(() => {
+    if (answered) return;
+    const currentQ = questionQueue[queueIdx];
+    if (!currentQ) return;
+    const isBlank = isFillBlankQuestion(currentQ);
+
+    if (isBlank) {
+      if (!blankInput.trim()) return;
+    } else if (selectedOption === null) {
+      return;
+    }
+
+    const isCorrect = isBlank
+      ? checkFillBlankMatch(blankInput, currentQ)
+      : selectedOption === currentQ.correctIndex;
+
+    setAnswered(true);
+    setLastAnswerCorrect(isCorrect);
+    setTotalAttempts((t) => t + 1);
+
+    if (isCorrect) {
+      setFirstTryCorrect((c) => c + 1);
+    } else {
+      void enqueueTwinProblem(currentQ, 'level', isBlank);
+    }
+  }, [
+    answered,
+    questionQueue,
+    queueIdx,
+    isFillBlankQuestion,
+    blankInput,
+    selectedOption,
+    enqueueTwinProblem,
+  ]);
+
+  const handleNextQuestion = useCallback(async () => {
+    if (savingProgress || replacingQuestion || queuingTwin) return;
+
+    if (queueIdx + 1 < questionQueue.length) {
+      setQueueIdx((i) => i + 1);
+      setSelectedOption(null);
+      setBlankInput('');
+      setAnswered(false);
+      setLastAnswerCorrect(false);
+      return;
+    }
+
+    setSavingProgress(true);
+    try {
+      const res = await advanceBlockLevel(
+        block.courseId,
+        block.id,
+        activeLevelNum,
+        effectiveTotalLevels
+      );
+      setBlock((prev) => ({
+        ...prev,
+        currentLevel: res.nextLevel,
+        status: res.unlockedNeighbors && prev.status !== 'gold' ? 'cleared' : prev.status,
+      }));
+      setPhase('round_complete');
+    } finally {
+      setSavingProgress(false);
+    }
+  }, [
+    savingProgress,
+    replacingQuestion,
+    queuingTwin,
+    queueIdx,
+    questionQueue.length,
+    block.courseId,
+    block.id,
+    activeLevelNum,
+    effectiveTotalLevels,
+  ]);
+
+  /** Flag & Replace current question in Levels without penalizing accuracy */
+  async function handleFlagAndReplaceLevelQuestion() {
+    const badQ = questionQueue[queueIdx];
+    if (!badQ || replacingQuestion) return;
+
+    setReplacingQuestion(true);
+    try {
+      const res = await fetch(`/api/blocks/${block.id}/practice`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          count: 1,
+          levelNumber: activeLevelNum,
+          preferredType: isFillBlankQuestion(badQ) ? 'fill_in_blank' : 'mcq',
+          flaggedPrompt: badQ.prompt,
+          recentPrompts: questionQueue.map((q) => q.prompt),
+        }),
+      });
+      const data = await res.json();
+      const replacement: PracticeQuestion | undefined = data.questions?.[0];
+
+      if (answered) {
+        setTotalAttempts((t) => Math.max(0, t - 1));
+        if (lastAnswerCorrect) {
+          setFirstTryCorrect((c) => Math.max(0, c - 1));
+        }
+      }
+
+      setQuestionQueue((prev) => {
+        // Remove the bad question and any queued twin spawned from it at the tail
+        const trimmed =
+          answered && !lastAnswerCorrect && prev.length > queueIdx + 1
+            ? prev.slice(0, -1)
+            : [...prev];
+        if (replacement) {
+          trimmed[queueIdx] = replacement;
+          return trimmed;
+        }
+        trimmed.splice(queueIdx, 1);
+        return trimmed;
+      });
+
+      setSelectedOption(null);
+      setBlankInput('');
+      setAnswered(false);
+      setLastAnswerCorrect(false);
+    } finally {
+      setReplacingQuestion(false);
+    }
+  }
+
+  const handleCheckInfiniteAnswer = useCallback(() => {
+    if (infiniteSelected === null || infiniteAnswered) return;
+    const q = infiniteQueue[infiniteIdx];
+    if (!q) return;
+    const isCorrect = infiniteSelected === q.correctIndex;
+
+    setInfiniteAnswered(true);
+    setInfiniteAttempts((a) => a + 1);
+    if (isCorrect) {
+      setInfiniteCorrect((c) => c + 1);
+      setInfiniteStreak((s) => s + 1);
+    } else {
+      setInfiniteStreak(0);
+      void enqueueTwinProblem(q, 'infinite', false);
+    }
+  }, [
+    infiniteSelected,
+    infiniteAnswered,
+    infiniteQueue,
+    infiniteIdx,
+    enqueueTwinProblem,
+  ]);
+
+  /** Flag & Replace current question in Infinite Practice */
+  async function handleFlagAndReplaceInfiniteQuestion() {
+    const badQ = infiniteQueue[infiniteIdx];
+    if (!badQ || replacingQuestion) return;
+
+    setReplacingQuestion(true);
+    try {
+      const res = await fetch(`/api/blocks/${block.id}/practice`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          count: 1,
+          flaggedPrompt: badQ.prompt,
+          recentPrompts: seenPrompts,
+        }),
+      });
+      const data = await res.json();
+      const replacement: PracticeQuestion | undefined = data.questions?.[0];
+      const wasRight = infiniteSelected === badQ.correctIndex;
+
+      if (infiniteAnswered) {
+        setInfiniteAttempts((a) => Math.max(0, a - 1));
+        if (wasRight) {
+          setInfiniteCorrect((c) => Math.max(0, c - 1));
+        }
+      }
+
+      setInfiniteQueue((prev) => {
+        const trimmed =
+          infiniteAnswered && !wasRight && prev.length > infiniteIdx + 1
+            ? prev.slice(0, -1)
+            : [...prev];
+        if (replacement) {
+          trimmed[infiniteIdx] = replacement;
+          return trimmed;
+        }
+        trimmed.splice(infiniteIdx, 1);
+        return trimmed;
+      });
+
+      if (replacement) {
+        setSeenPrompts((prev) => [...prev, replacement.prompt]);
+      }
+      setInfiniteSelected(null);
+      setInfiniteAnswered(false);
+    } finally {
+      setReplacingQuestion(false);
+    }
+  }
+
+  const handleNextInfiniteQuestion = useCallback(() => {
+    if (replacingQuestion || queuingTwin) return;
+    if (infiniteIdx + 1 < infiniteQueue.length) {
+      setInfiniteIdx((i) => i + 1);
+      setInfiniteSelected(null);
+      setInfiniteAnswered(false);
+    } else {
+      void fetchInfinitePracticeBatch(block.id, seenPrompts, false);
+    }
+  }, [
+    replacingQuestion,
+    queuingTwin,
+    infiniteIdx,
+    infiniteQueue.length,
+    block.id,
+    seenPrompts,
+  ]);
+
+  // Global Enter key binding for rapid sprint check / continue (no F shortcut)
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key !== 'Enter' || e.shiftKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && target.tagName === 'TEXTAREA') return;
+
+      if (phase === 'quiz') {
+        e.preventDefault();
+        if (!answered) {
+          handleCheckAnswer();
+        } else {
+          void handleNextQuestion();
+        }
+      } else if (phase === 'infinite_practice' && !loadingMorePractice) {
+        e.preventDefault();
+        if (!infiniteAnswered) {
+          handleCheckInfiniteAnswer();
+        } else {
+          handleNextInfiniteQuestion();
+        }
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    phase,
+    answered,
+    handleCheckAnswer,
+    handleNextQuestion,
+    loadingMorePractice,
+    infiniteAnswered,
+    handleCheckInfiniteAnswer,
+    handleNextInfiniteQuestion,
+  ]);
+
+  async function handleGoldSubmit() {
+    if (masteryResponse.trim().length < 15) return;
+    setGradingGold(true);
+    try {
+      const res = await evaluateGoldMastery(block.courseId, block.id, masteryResponse);
+      setGoldResult(res);
+    } finally {
+      setGradingGold(false);
+    }
+  }
 
   if (hydrating) {
     return (
@@ -236,10 +622,10 @@ export default function BlockStudyClient({
         <div className="max-w-md border-2 border-neutral-900 bg-white p-8 text-center shadow-[6px_6px_0px_#dc2626]">
           <Loader2 className="mx-auto h-8 w-8 animate-spin text-red-600" />
           <h1 className="mt-4 text-xl font-black tracking-tight">
-            Loading Concept Module...
+            {isBridge ? 'Forging River Bridge Challenge...' : 'Loading Concept Module...'}
           </h1>
           <p className="mt-2 text-xs text-neutral-600">
-            Preparing your Reference Sheet and progressive drills for{' '}
+            Preparing your {DOMAIN_LABELS[courseDomain]} curriculum and drills for{' '}
             <strong>{block.title}</strong>.
           </p>
         </div>
@@ -273,234 +659,6 @@ export default function BlockStudyClient({
     );
   }
 
-  const levels = block.smallHurdle?.levels ?? [];
-  const refSheet = block.smallHurdle?.referenceSheet;
-  const currentLevelObj =
-    levels.find((l) => l.levelNumber === activeLevelNum) || levels[0];
-  const unlockedUpTo = Number(block.currentLevel ?? 1);
-  const allFiveDone =
-    unlockedUpTo > 5 ||
-    block.status === 'cleared' ||
-    block.status === 'small_cleared' ||
-    block.status === 'gold' ||
-    block.status === 'mastered';
-  const isGold =
-    block.status === 'gold' || block.status === 'mastered' || goldResult?.passed === true;
-
-  // Reference panel is visible on Levels 1-2, locked on Levels 3-5, Infinite Practice & Gold Mastery
-  const isReferenceAllowed =
-    phase !== 'gold' && phase !== 'infinite_practice' && activeLevelNum <= 2;
-
-  function isFillBlankQuestion(q?: PracticeQuestion): boolean {
-    if (!q) return false;
-    return (
-      activeLevelNum === 5 &&
-      (q.type === 'fill_in_blank' || !q.options || q.options.length === 0)
-    );
-  }
-
-  function startRoundQuiz() {
-    const qs = currentLevelObj?.questions ?? [];
-    setQuestionQueue(qs);
-    setQueueIdx(0);
-    setSelectedOption(null);
-    setBlankInput('');
-    setAnswered(false);
-    setLastAnswerCorrect(false);
-    setFirstTryCorrect(0);
-    setTotalAttempts(0);
-    setShowLessonDrawer(false);
-    setPhase('quiz');
-  }
-
-  function handleCheckAnswer() {
-    if (answered) return;
-    const currentQ = questionQueue[queueIdx];
-    const isBlank = isFillBlankQuestion(currentQ);
-
-    if (isBlank) {
-      if (!blankInput.trim()) return;
-    } else if (selectedOption === null) {
-      return;
-    }
-
-    const isCorrect = isBlank
-      ? checkFillBlankMatch(blankInput, currentQ)
-      : selectedOption === currentQ.correctIndex;
-
-    setAnswered(true);
-    setLastAnswerCorrect(isCorrect);
-    setTotalAttempts((t) => t + 1);
-
-    if (isCorrect) {
-      setFirstTryCorrect((c) => c + 1);
-    } else {
-      setQuestionQueue((prev) => [...prev, currentQ]);
-    }
-  }
-
-  async function handleNextQuestion() {
-    if (queueIdx + 1 < questionQueue.length) {
-      setQueueIdx((i) => i + 1);
-      setSelectedOption(null);
-      setBlankInput('');
-      setAnswered(false);
-      setLastAnswerCorrect(false);
-      return;
-    }
-
-    setSavingProgress(true);
-    try {
-      const res = await advanceBlockLevel(block.courseId, block.id, activeLevelNum);
-      setBlock((prev) => ({
-        ...prev,
-        currentLevel: res.nextLevel,
-        status: res.unlockedNeighbors && prev.status !== 'gold' ? 'cleared' : prev.status,
-      }));
-      setPhase('round_complete');
-    } finally {
-      setSavingProgress(false);
-    }
-  }
-
-  /** Flag & Replace current question in Levels 1-5 without penalizing accuracy or re-queuing */
-  async function handleFlagAndReplaceLevelQuestion() {
-    const badQ = questionQueue[queueIdx];
-    if (!badQ || replacingQuestion) return;
-
-    setReplacingQuestion(true);
-    try {
-      const res = await fetch(`/api/blocks/${block.id}/practice`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          count: 1,
-          levelNumber: activeLevelNum,
-          preferredType: isFillBlankQuestion(badQ) ? 'fill_in_blank' : 'mcq',
-          flaggedPrompt: badQ.prompt,
-          recentPrompts: questionQueue.map((q) => q.prompt),
-        }),
-      });
-      const data = await res.json();
-      const replacement: PracticeQuestion | undefined = data.questions?.[0];
-
-      // Undo the attempt/miss penalty from the flawed question
-      if (answered) {
-        setTotalAttempts((t) => Math.max(0, t - 1));
-        if (lastAnswerCorrect) {
-          setFirstTryCorrect((c) => Math.max(0, c - 1));
-        }
-      }
-
-      setQuestionQueue((prev) => {
-        // Remove any re-queued duplicate of the flagged question after queueIdx
-        const cleaned = prev.filter(
-          (item, idx) => idx <= queueIdx || item.prompt !== badQ.prompt
-        );
-        if (replacement) {
-          cleaned[queueIdx] = replacement;
-          return cleaned;
-        }
-        // Fallback: drop the flagged item if replacement failed
-        cleaned.splice(queueIdx, 1);
-        return cleaned;
-      });
-
-      setSelectedOption(null);
-      setBlankInput('');
-      setAnswered(false);
-      setLastAnswerCorrect(false);
-    } finally {
-      setReplacingQuestion(false);
-    }
-  }
-
-  function handleCheckInfiniteAnswer() {
-    if (infiniteSelected === null || infiniteAnswered) return;
-    const q = infiniteQueue[infiniteIdx];
-    const isCorrect = infiniteSelected === q.correctIndex;
-
-    setInfiniteAnswered(true);
-    setInfiniteAttempts((a) => a + 1);
-    if (isCorrect) {
-      setInfiniteCorrect((c) => c + 1);
-      setInfiniteStreak((s) => s + 1);
-    } else {
-      setInfiniteStreak(0);
-      setInfiniteQueue((prev) => [...prev, q]);
-    }
-  }
-
-  /** Flag & Replace current question in Infinite Practice */
-  async function handleFlagAndReplaceInfiniteQuestion() {
-    const badQ = infiniteQueue[infiniteIdx];
-    if (!badQ || replacingQuestion) return;
-
-    setReplacingQuestion(true);
-    try {
-      const res = await fetch(`/api/blocks/${block.id}/practice`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          count: 1,
-          flaggedPrompt: badQ.prompt,
-          recentPrompts: seenPrompts,
-        }),
-      });
-      const data = await res.json();
-      const replacement: PracticeQuestion | undefined = data.questions?.[0];
-
-      if (infiniteAnswered) {
-        const wasRight = infiniteSelected === badQ.correctIndex;
-        setInfiniteAttempts((a) => Math.max(0, a - 1));
-        if (wasRight) {
-          setInfiniteCorrect((c) => Math.max(0, c - 1));
-        }
-      }
-
-      setInfiniteQueue((prev) => {
-        const cleaned = prev.filter(
-          (item, idx) => idx <= infiniteIdx || item.prompt !== badQ.prompt
-        );
-        if (replacement) {
-          cleaned[infiniteIdx] = replacement;
-          return cleaned;
-        }
-        cleaned.splice(infiniteIdx, 1);
-        return cleaned;
-      });
-
-      if (replacement) {
-        setSeenPrompts((prev) => [...prev, replacement.prompt]);
-      }
-      setInfiniteSelected(null);
-      setInfiniteAnswered(false);
-    } finally {
-      setReplacingQuestion(false);
-    }
-  }
-
-  function handleNextInfiniteQuestion() {
-    if (infiniteIdx + 1 < infiniteQueue.length) {
-      setInfiniteIdx((i) => i + 1);
-      setInfiniteSelected(null);
-      setInfiniteAnswered(false);
-    } else {
-      fetchInfinitePracticeBatch(block.id, seenPrompts, false);
-    }
-  }
-
-  async function handleGoldSubmit() {
-    if (masteryResponse.trim().length < 15) return;
-    setGradingGold(true);
-    try {
-      const res = await evaluateGoldMastery(block.courseId, block.id, masteryResponse);
-      setGoldResult(res);
-    } finally {
-      setGradingGold(false);
-    }
-  }
-
   const accuracyPct =
     totalAttempts > 0 ? Math.round((firstTryCorrect / totalAttempts) * 100) : 100;
   const infiniteAccuracyPct =
@@ -509,9 +667,11 @@ export default function BlockStudyClient({
   const activeInfiniteQuestion = infiniteQueue[infiniteIdx];
   const currentIsFillBlank = isFillBlankQuestion(activeQuestion);
 
+  const levelNumbers = Array.from({ length: effectiveTotalLevels }, (_, i) => i + 1);
+
   return (
     <main className="min-h-screen bg-neutral-50 text-neutral-900">
-      {/* Sticky Top Header + 5-Level Stepper + Infinite Practice & Gold */}
+      {/* Sticky Top Header + Progression Stepper + Infinite Practice & Gold */}
       <header className="sticky top-0 z-20 border-b-2 border-red-600 bg-white px-4 py-3.5 sm:px-6">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
           <Link
@@ -522,11 +682,11 @@ export default function BlockStudyClient({
             {courseTitle} Grid
           </Link>
 
-          {/* 5-Level Progression Pills + Infinite Practice + Gold Crown */}
+          {/* Progression Pills + Infinite Practice + Gold Crown */}
           <div className="flex flex-wrap items-center gap-1.5">
-            {[1, 2, 3, 4, 5].map((lvl) => {
-              const completed = unlockedUpTo > lvl || allFiveDone;
-              const unlocked = lvl <= unlockedUpTo || allFiveDone;
+            {levelNumbers.map((lvl) => {
+              const completed = unlockedUpTo > lvl || allLevelsDone;
+              const unlocked = lvl <= unlockedUpTo || allLevelsDone;
               const isCurrent =
                 phase !== 'gold' && phase !== 'infinite_practice' && activeLevelNum === lvl;
 
@@ -537,7 +697,6 @@ export default function BlockStudyClient({
                   disabled={!unlocked}
                   onClick={() => {
                     setActiveLevelNum(lvl);
-                    setShowLessonDrawer(false);
                     setPhase('lesson');
                   }}
                   className={`flex h-8 w-8 items-center justify-center border-2 text-xs font-black transition ${
@@ -550,7 +709,7 @@ export default function BlockStudyClient({
                       : 'border-neutral-300 bg-neutral-100 text-neutral-400 cursor-not-allowed'
                   }`}
                   title={
-                    lvl <= 2
+                    lvl <= openReferenceMaxLevel
                       ? `Level ${lvl} Lesson & Drill (Open Reference)`
                       : `Level ${lvl} Lesson & Drill (Closed Book)`
                   }
@@ -562,7 +721,7 @@ export default function BlockStudyClient({
 
             <button
               type="button"
-              disabled={!allFiveDone}
+              disabled={!allLevelsDone}
               onClick={() => {
                 if (infiniteQueue.length > 0) {
                   setPhase('infinite_practice');
@@ -573,13 +732,13 @@ export default function BlockStudyClient({
               className={`ml-1 flex items-center gap-1 border-2 px-2.5 py-1 text-xs font-black uppercase transition ${
                 phase === 'infinite_practice'
                   ? 'border-neutral-900 bg-neutral-900 text-white'
-                  : allFiveDone
+                  : allLevelsDone
                   ? 'border-neutral-900 bg-white text-neutral-900 hover:bg-neutral-100'
                   : 'border-neutral-300 bg-neutral-100 text-neutral-400 cursor-not-allowed'
               }`}
-              title="Infinite Practice (Unlocks after Level 5)"
+              title={`Infinite Practice (Unlocks after Level ${effectiveTotalLevels})`}
             >
-              {allFiveDone ? (
+              {allLevelsDone ? (
                 <InfinityIcon className="h-3.5 w-3.5 text-red-600" />
               ) : (
                 <Lock className="h-3 w-3" />
@@ -589,38 +748,47 @@ export default function BlockStudyClient({
 
             <button
               type="button"
-              disabled={!allFiveDone}
+              disabled={!allLevelsDone}
               onClick={() => setPhase('gold')}
               className={`flex items-center gap-1 border-2 px-2.5 py-1 text-xs font-black uppercase transition ${
                 isGold
                   ? 'border-amber-600 bg-amber-400 text-amber-950'
-                  : allFiveDone
+                  : allLevelsDone
                   ? 'border-amber-500 bg-amber-50 text-amber-900 hover:bg-amber-200'
                   : 'border-neutral-300 bg-neutral-100 text-neutral-400 cursor-not-allowed'
               }`}
-              title="Gold Mastery Challenge (Unlocks after Level 5)"
+              title={`Gold Mastery Challenge (Unlocks after Level ${effectiveTotalLevels})`}
             >
-              {allFiveDone ? <Award className="h-3.5 w-3.5" /> : <Lock className="h-3 w-3" />}
+              {allLevelsDone ? <Award className="h-3.5 w-3.5" /> : <Lock className="h-3 w-3" />}
               Gold
             </button>
           </div>
         </div>
       </header>
 
-      {/* Two-Column Workspace: Left Active Progression + Right Fading Reference Sheet */}
+      {/* Two-Column Workspace */}
       <div className="mx-auto grid max-w-6xl gap-8 px-4 py-8 sm:px-6 lg:grid-cols-12">
-        {/* LEFT COLUMN (7 cols): Lesson Card / Active Recall Drill / Infinite Practice */}
+        {/* LEFT COLUMN (7 cols) */}
         <div className="lg:col-span-7">
           <div className="mb-5">
             <div className="flex flex-wrap items-center gap-2 text-xs font-black uppercase tracking-wider text-red-600">
-              <Flame className="h-3.5 w-3.5" />
+              {isBridge ? (
+                <span className="inline-flex items-center gap-1 bg-neutral-900 px-2 py-0.5 text-[10px] text-white">
+                  <Shield className="h-3 w-3 text-red-500" /> River Bridge Boss
+                </span>
+              ) : (
+                <Flame className="h-3.5 w-3.5" />
+              )}
               <span>{block.title}</span>
+              <span className="border border-neutral-900 bg-white px-2 py-0.5 text-[10px] text-neutral-900">
+                {DOMAIN_LABELS[courseDomain]}
+              </span>
               <span className="border border-neutral-300 bg-white px-2 py-0.5 text-[10px] text-neutral-700">
                 {phase === 'infinite_practice'
-                  ? 'Infinite Practice Mode (Closed Book)'
+                  ? 'Infinite Practice (Closed Book)'
                   : isReferenceAllowed
-                  ? 'Open Reference (Levels 1–2)'
-                  : 'Closed-Book Recall (Levels 3–5)'}
+                  ? `Open Reference (Lv 1${openReferenceMaxLevel > 1 ? '–2' : ''})`
+                  : 'Closed-Book Recall'}
               </span>
             </div>
             {phase === 'infinite_practice' ? (
@@ -632,7 +800,7 @@ export default function BlockStudyClient({
               phase !== 'gold' &&
               currentLevelObj && (
                 <h1 className="mt-1.5 text-2xl font-black tracking-tight text-neutral-950">
-                  Level {activeLevelNum} of 5: {currentLevelObj.stageTitle}
+                  Level {activeLevelNum} of {effectiveTotalLevels}: {currentLevelObj.stageTitle}
                 </h1>
               )
             )}
@@ -653,7 +821,7 @@ export default function BlockStudyClient({
 
               <div className="space-y-3">
                 <div className="text-[11px] font-black uppercase tracking-wider text-neutral-400">
-                  Micro-Lesson • Step {activeLevelNum}/5
+                  Micro-Lesson • Step {activeLevelNum}/{effectiveTotalLevels}
                 </div>
                 <FormattedText content={currentLevelObj.biteSizedLesson} />
               </div>
@@ -676,7 +844,7 @@ export default function BlockStudyClient({
             </div>
           )}
 
-          {/* PHASE B: ONE-QUESTION-AT-A-TIME ACTIVE RECALL DRILL (LEVELS 1-5) */}
+          {/* PHASE B: ZERO-HAND-HOLDING ACTIVE RECALL DRILL */}
           {phase === 'quiz' && activeQuestion && (
             <div className="space-y-6 border-2 border-neutral-900 bg-white p-6 shadow-[6px_6px_0px_#0a0a0a] sm:p-8">
               <div className="space-y-2">
@@ -706,58 +874,22 @@ export default function BlockStudyClient({
                 </div>
               </div>
 
-              {/* Collapsible Level Lesson / Worked Example Reference */}
-              {currentLevelObj?.biteSizedLesson && (
-                <div className="border border-neutral-300 bg-neutral-50">
-                  <button
-                    type="button"
-                    onClick={() => setShowLessonDrawer((prev) => !prev)}
-                    className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs font-black uppercase tracking-wider text-neutral-700 hover:bg-neutral-100"
-                  >
-                    <span className="flex items-center gap-1.5">
-                      <Lightbulb className="h-3.5 w-3.5 text-red-600" />
-                      {showLessonDrawer
-                        ? `Hide Level ${activeLevelNum} Lesson & Example`
-                        : `View Level ${activeLevelNum} Lesson & Example`}
-                    </span>
-                    <span className="text-red-600">{showLessonDrawer ? '−' : '+'}</span>
-                  </button>
-
-                  {showLessonDrawer && (
-                    <div className="space-y-2 border-t border-neutral-200 bg-white p-4 text-xs">
-                      <FormattedText content={currentLevelObj.biteSizedLesson} />
-                      {currentLevelObj.keyTakeaway && (
-                        <div className="border-l-2 border-red-600 pl-3 font-bold text-neutral-800">
-                          <span className="uppercase text-red-600">Key Takeaway: </span>
-                          {currentLevelObj.keyTakeaway}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-
               <div className="text-base font-extrabold text-neutral-950">
                 <FormattedText content={activeQuestion.prompt} />
               </div>
 
-              {/* LEVEL 5 FILL-IN-THE-BLANK INPUT vs MULTIPLE CHOICE */}
+              {/* FINAL LEVEL FILL-IN-THE-BLANK INPUT vs MULTIPLE CHOICE */}
               {currentIsFillBlank ? (
                 <div className="space-y-2">
                   <label className="block text-[11px] font-black uppercase tracking-wider text-neutral-500">
-                    Your Answer (Exact value, vector, or expression)
+                    Your Answer (Press Enter to submit)
                   </label>
                   <input
                     type="text"
+                    autoFocus
                     disabled={answered}
                     value={blankInput}
                     onChange={(e) => setBlankInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !answered && blankInput.trim()) {
-                        e.preventDefault();
-                        handleCheckAnswer();
-                      }
-                    }}
                     placeholder={
                       activeQuestion.placeholder || 'Type your answer and press Enter...'
                     }
@@ -836,8 +968,8 @@ export default function BlockStudyClient({
                       </>
                     ) : (
                       <>
-                        <RotateCcw className="h-4 w-4 text-red-600" /> Missed — Re-queued at the
-                        end of this round
+                        <RotateCcw className="h-4 w-4 text-red-600" /> Missed — Twin problem
+                        queued at the end of this round
                       </>
                     )}
                   </div>
@@ -856,26 +988,28 @@ export default function BlockStudyClient({
                   onClick={handleCheckAnswer}
                   className="w-full border-2 border-neutral-900 bg-neutral-900 py-3.5 text-xs font-black uppercase tracking-wider text-white hover:bg-neutral-800 disabled:opacity-40"
                 >
-                  Check Answer
+                  Check Answer (Enter)
                 </button>
               ) : (
                 <div className="flex flex-col gap-2.5 sm:flex-row">
                   <button
                     type="button"
-                    disabled={savingProgress || replacingQuestion}
-                    onClick={handleNextQuestion}
+                    disabled={savingProgress || replacingQuestion || queuingTwin}
+                    onClick={() => void handleNextQuestion()}
                     className="flex flex-1 items-center justify-center gap-2 border-2 border-red-600 bg-red-600 py-3.5 text-xs font-black uppercase tracking-wider text-white hover:bg-red-700 disabled:opacity-50"
                   >
-                    {savingProgress
+                    {queuingTwin
+                      ? 'Forging Twin Problem...'
+                      : savingProgress
                       ? 'Saving Progress...'
                       : queueIdx + 1 < questionQueue.length
-                      ? 'Continue →'
-                      : `Complete Level ${activeLevelNum} →`}
+                      ? 'Continue (Enter) →'
+                      : `Complete Level ${activeLevelNum} (Enter) →`}
                   </button>
 
                   <button
                     type="button"
-                    disabled={replacingQuestion || savingProgress}
+                    disabled={replacingQuestion || savingProgress || queuingTwin}
                     onClick={handleFlagAndReplaceLevelQuestion}
                     title="Discard a flawed or hallucinated question and swap in a new one"
                     className="inline-flex items-center justify-center gap-1.5 border-2 border-neutral-900 bg-white px-4 py-3.5 text-xs font-black uppercase tracking-wider text-neutral-800 hover:bg-neutral-100 disabled:opacity-50"
@@ -906,31 +1040,32 @@ export default function BlockStudyClient({
 
               <div>
                 <span className="text-xs font-black uppercase tracking-wider text-red-600">
-                  Level {activeLevelNum} of 5 Complete
+                  Level {activeLevelNum} of {effectiveTotalLevels} Complete
                 </span>
                 <h2 className="mt-1 text-2xl font-black">
-                  {activeLevelNum >= 5
-                    ? 'Connecting Tiles & Infinite Practice Unlocked!'
-                    : activeLevelNum === 2
+                  {activeLevelNum >= effectiveTotalLevels
+                    ? isBridge
+                      ? 'River Bridge Conquered — East Shore Unlocked!'
+                      : 'Connecting Tiles & Infinite Practice Unlocked!'
+                    : activeLevelNum === openReferenceMaxLevel
                     ? 'Open-Book Phase Complete — Entering Closed-Book Recall!'
                     : 'Concept Step Cleared!'}
                 </h2>
                 <p className="mt-2 text-sm text-neutral-600">
                   First-Try Accuracy: <strong className="text-neutral-950">{accuracyPct}%</strong>
-                  {activeLevelNum === 2 &&
-                    ' — Starting in Level 3, the Reference Sheet locks so you test pure memory.'}
-                  {activeLevelNum >= 5 &&
-                    ' — Adjacent clouded tiles on your board are now revealed, and both Infinite Practice ∞ and Gold Mastery are unlocked.'}
+                  {activeLevelNum === openReferenceMaxLevel &&
+                    ` — Starting in Level ${openReferenceMaxLevel + 1}, the Reference Sheet locks so you retrieve from pure memory.`}
+                  {activeLevelNum >= effectiveTotalLevels &&
+                    ' — Adjacent clouded tiles on your map are now revealed, and both Infinite Practice ∞ and Gold Mastery are unlocked.'}
                 </p>
               </div>
 
               <div className="flex flex-wrap justify-center gap-3">
-                {activeLevelNum < 5 ? (
+                {activeLevelNum < effectiveTotalLevels ? (
                   <button
                     type="button"
                     onClick={() => {
                       setActiveLevelNum((n) => n + 1);
-                      setShowLessonDrawer(false);
                       setPhase('lesson');
                     }}
                     className="border-2 border-red-600 bg-red-600 px-6 py-3.5 text-xs font-black uppercase tracking-wider text-white hover:bg-red-700"
@@ -1067,8 +1202,8 @@ export default function BlockStudyClient({
                             </>
                           ) : (
                             <>
-                              <RotateCcw className="h-4 w-4 text-red-600" /> Missed — Re-queued in
-                              this set
+                              <RotateCcw className="h-4 w-4 text-red-600" /> Missed — Twin
+                              problem queued in this set
                             </>
                           )}
                         </div>
@@ -1086,18 +1221,20 @@ export default function BlockStudyClient({
                           onClick={handleCheckInfiniteAnswer}
                           className="flex-1 border-2 border-neutral-900 bg-neutral-900 py-3.5 text-xs font-black uppercase tracking-wider text-white hover:bg-neutral-800 disabled:opacity-40"
                         >
-                          Check Answer
+                          Check Answer (Enter)
                         </button>
                       ) : (
                         <>
                           <button
                             type="button"
-                            disabled={replacingQuestion}
+                            disabled={replacingQuestion || queuingTwin}
                             onClick={handleNextInfiniteQuestion}
                             className="flex flex-1 items-center justify-center gap-2 border-2 border-red-600 bg-red-600 py-3.5 text-xs font-black uppercase tracking-wider text-white hover:bg-red-700 disabled:opacity-50"
                           >
-                            {infiniteIdx + 1 < infiniteQueue.length ? (
-                              'Next Question →'
+                            {queuingTwin ? (
+                              'Forging Twin Problem...'
+                            ) : infiniteIdx + 1 < infiniteQueue.length ? (
+                              'Next Question (Enter) →'
                             ) : (
                               <>
                                 <InfinityIcon className="h-4 w-4" />
@@ -1108,7 +1245,7 @@ export default function BlockStudyClient({
 
                           <button
                             type="button"
-                            disabled={replacingQuestion}
+                            disabled={replacingQuestion || queuingTwin}
                             onClick={handleFlagAndReplaceInfiniteQuestion}
                             title="Discard a flawed or hallucinated question and swap in a new one"
                             className="inline-flex items-center justify-center gap-1.5 border-2 border-neutral-900 bg-white px-4 py-3.5 text-xs font-black uppercase tracking-wider text-neutral-800 hover:bg-neutral-100 disabled:opacity-50"
@@ -1134,19 +1271,20 @@ export default function BlockStudyClient({
             </div>
           )}
 
-          {/* PHASE D: GOLD MASTERY SYNTHESIS CHALLENGE */}
+          {/* PHASE D: FEYNMAN GOLD MASTERY SYNTHESIS CHALLENGE */}
           {phase === 'gold' && (
             <div className="space-y-5 border-2 border-amber-500 bg-white p-6 shadow-[6px_6px_0px_#f59e0b] sm:p-8">
               <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-amber-800">
                 <Award className="h-5 w-5 text-amber-600" />
-                Final Crown • Gold Tile Mastery
+                Feynman Stress-Test • Gold Tile Mastery
               </div>
               <h2 className="text-2xl font-black tracking-tight text-neutral-950">
                 Turn This Tile Gold
               </h2>
               <p className="text-sm text-neutral-700">
-                You cleared all 5 progressive rounds. Now prove zero knowledge gaps from pure
-                memory to turn your tile gold on the map.
+                You cleared all {effectiveTotalLevels} rounds. Explain <strong>why</strong> this
+                mechanism works in plain English—and what breaks when a key assumption fails—from
+                pure memory.
               </p>
 
               <div className="border-2 border-neutral-900 bg-amber-50/50 p-4">
@@ -1160,7 +1298,7 @@ export default function BlockStudyClient({
                 rows={6}
                 value={masteryResponse}
                 onChange={(e) => setMasteryResponse(e.target.value)}
-                placeholder="Write a thorough, crystal-clear explanation covering every step, condition, and edge case..."
+                placeholder="Explain the intuition in plain English, show the formal mechanics, and identify what breaks at the edge cases..."
                 className="w-full border-2 border-neutral-300 bg-white p-4 text-sm focus:border-amber-600 focus:outline-none"
               />
 
@@ -1171,7 +1309,7 @@ export default function BlockStudyClient({
                 className="inline-flex w-full items-center justify-center gap-2 border-2 border-amber-600 bg-amber-400 py-4 text-xs font-black uppercase tracking-wider text-amber-950 shadow-[3px_3px_0px_#0a0a0a] transition hover:bg-amber-300 disabled:opacity-40"
               >
                 <Sparkles className="h-4 w-4" />
-                {gradingGold ? 'Verifying Zero Gaps...' : 'Claim Gold Tile'}
+                {gradingGold ? 'Verifying Intuition & Zero Gaps...' : 'Claim Gold Tile'}
               </button>
 
               {goldResult && (
@@ -1219,11 +1357,12 @@ export default function BlockStudyClient({
               </div>
               {isReferenceAllowed ? (
                 <span className="inline-flex items-center gap-1 border border-emerald-600 bg-emerald-50 px-2 py-0.5 text-[10px] font-black uppercase text-emerald-800">
-                  <Eye className="h-3 w-3" /> Open (Lv 1–2)
+                  <Eye className="h-3 w-3" /> Open (Lv 1
+                  {openReferenceMaxLevel > 1 ? '–2' : ''})
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 border border-red-600 bg-red-50 px-2 py-0.5 text-[10px] font-black uppercase text-red-700">
-                  <EyeOff className="h-3 w-3" /> Locked (Lv 3+)
+                  <EyeOff className="h-3 w-3" /> Locked (Lv {openReferenceMaxLevel + 1}+)
                 </span>
               )}
             </div>
@@ -1285,36 +1424,25 @@ export default function BlockStudyClient({
                 )}
               </div>
             ) : (
-              <div className="space-y-5">
-                {activeLevelNum === 3 &&
-                  phase === 'quiz' &&
-                  currentLevelObj?.biteSizedLesson && (
-                    <div className="border-2 border-neutral-900 bg-neutral-50 p-4 text-xs">
-                      <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-red-600">
-                        <Lightbulb className="h-3.5 w-3.5" />
-                        Level 3 Worked Example
-                      </div>
-                      <FormattedText content={currentLevelObj.biteSizedLesson} />
-                    </div>
-                  )}
-
-                <div className="relative overflow-hidden py-6 text-center">
-                  <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center border-2 border-neutral-900 bg-neutral-100 text-red-600">
-                    <Lock className="h-6 w-6" />
-                  </div>
-                  <h3 className="text-sm font-black uppercase tracking-tight text-neutral-900">
-                    Closed-Book Recall Mode
-                  </h3>
-                  <p className="mt-1.5 px-2 text-xs leading-relaxed text-neutral-600">
-                    The Reference Sheet is hidden during <strong>Levels 3–5</strong>,{' '}
-                    <strong>Infinite Practice</strong>, and <strong>Gold Mastery</strong> so
-                    you retrieve formulas and rules from pure memory.
-                  </p>
-                  <p className="mt-3 text-[11px] font-bold text-red-600">
-                    Tip: Click Level 1 or 2 in the top bar anytime to review the lessons, tips,
-                    and reference sheet.
-                  </p>
+              <div className="relative overflow-hidden py-8 text-center">
+                <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center border-2 border-neutral-900 bg-neutral-100 text-red-600">
+                  <Lock className="h-6 w-6" />
                 </div>
+                <h3 className="text-sm font-black uppercase tracking-tight text-neutral-900">
+                  Zero-Hint Closed-Book Recall
+                </h3>
+                <p className="mt-1.5 px-2 text-xs leading-relaxed text-neutral-600">
+                  The Reference Sheet is locked during{' '}
+                  <strong>
+                    Levels {openReferenceMaxLevel + 1}–{effectiveTotalLevels}
+                  </strong>
+                  , <strong>Infinite Practice</strong>, and <strong>Gold Mastery</strong> so
+                  you retrieve from pure memory.
+                </p>
+                <p className="mt-3 text-[11px] font-bold text-red-600">
+                  Tip: Click Level 1 in the top bar anytime to review the inductive anchor and
+                  reference sheet.
+                </p>
               </div>
             )}
           </div>
