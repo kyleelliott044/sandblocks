@@ -74,22 +74,36 @@ function renderKatexHtml(latex: string, displayMode: boolean): string {
   }
 }
 
-/** Deterministic pre-pass for legacy cached text without $...$ delimiters */
+/** Deterministic pre-pass for legacy/un-delimited math in cached text */
 function autoWrapLegacyMath(text: string): string {
-  if (text.includes('$')) return text;
+  // 1. Wrap any bare LaTeX commands outside $...$ (e.g. \sqrt{9}, \frac{1}{2}, \mathbf{u})
+  let out = text
+    .split(/(\$[^$]+\$)/g)
+    .map((seg) => {
+      if (seg.startsWith('$') && seg.endsWith('$')) return seg;
+      return seg.replace(
+        /(\\(?:sqrt|frac|dfrac|tfrac|mathbf|vec|hat|bar|tilde|overline|underline|langle|rangle|alpha|beta|gamma|delta|theta|lambda|mu|sigma|omega|pi|sum|prod|int|infty|cdot|times|pm|mp|leq|geq|neq|approx|equiv|in|notin|subset|cup|cap|mathbb|mathcal|operatorname)(?:\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\})*)/g,
+        '$$$1$$'
+      );
+    })
+    .join('');
 
-  const strippedMathFuncs = text.replace(
+  if (out.includes('$')) return out;
+
+  // 2. If entire line is a standalone equation with no prose words
+  const strippedMathFuncs = out.replace(
     /(?:cos|sin|tan|sec|csc|cot|log|ln|exp|det|tr|dim|rank|nullity|proj|span|Nul|Col|Row|diag|max|min)(?![a-zA-Z])/gi,
     ''
   );
   const hasProseWords = /[a-zA-Z]{2,}/.test(strippedMathFuncs);
-  const hasMathStructure = /[=<>⊥⇔→∑∏∫√·×]|\|\||_\{|\^\{|\)\s*\//.test(text);
+  const hasMathStructure = /[=<>⊥⇔→∑∏∫√·×]|\|\||_\{|\^\{|\)\s*\//.test(out);
 
   if (!hasProseWords && hasMathStructure) {
-    return `$${text}$`;
+    return `$${out}$`;
   }
 
-  let out = text
+  // 3. Wrap known multi-token math constructs inside prose sentences
+  out = out
     .replace(
       /(proj_(?:\{[^}]+\}|[a-zA-Zα-ωΑ-Ω0-9]+)(?:\s*[a-zA-Zα-ωΑ-Ω0-9_^{}|\\]+)?)/g,
       '$$$1$$'
