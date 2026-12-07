@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import {
   Award,
   BookOpen,
@@ -12,6 +12,7 @@ import {
   Infinity as InfinityIcon,
   Shield,
   Waves,
+  Crosshair,
 } from 'lucide-react';
 import FormattedText from '@/components/FormattedText';
 import { deleteCourse } from '@/app/actions/deleteCourse';
@@ -38,6 +39,8 @@ const CHARACTERS: { id: CharacterId; label: string }[] = [
   { id: 'owl', label: 'Scholar Owl' },
   { id: 'flame', label: 'Torchbearer' },
 ];
+
+const FOCUS_ZOOM_SIZE = 124;
 
 /** Custom Red-and-White Character Sprite rendered on the active tile */
 function BoardCharacter({ type }: { type: CharacterId }) {
@@ -129,17 +132,13 @@ export default function KnowledgeLandscape({
     initialBlocks[0];
 
   const [selectedId, setSelectedId] = useState<number>(startingBlock?.id ?? 0);
-  const [tileSize, setTileSize] = useState<number>(100);
+  const [tileSize, setTileSize] = useState<number>(106);
   const [character, setCharacter] = useState<CharacterId>('knight');
   const [deleting, setDeleting] = useState(false);
 
-  if (!initialBlocks || initialBlocks.length === 0) {
-    return (
-      <div className="p-8 text-center text-sm font-semibold text-neutral-600">
-        No blocks found for this course.
-      </div>
-    );
-  }
+  const boardContainerRef = useRef<HTMLDivElement | null>(null);
+  const boardInnerRef = useRef<HTMLDivElement | null>(null);
+  const hasCenteredInitially = useRef(false);
 
   const activeBlock =
     initialBlocks.find((b) => b.id === selectedId) || startingBlock;
@@ -155,6 +154,62 @@ export default function KnowledgeLandscape({
   const rows = maxY - minY + 1;
   const gap = 8;
   const pitch = tileSize + gap;
+
+  /** Smoothly pans the scrollable viewport so targetBlock sits dead-center */
+  const panToBlock = useCallback(
+    (targetBlock: GridBlockItem, targetTileSize: number, smooth = true) => {
+      const container = boardContainerRef.current;
+      const inner = boardInnerRef.current;
+      if (!container || !inner || !targetBlock) return;
+
+      const targetPitch = targetTileSize + gap;
+      const cIdx = targetBlock.gridX - minX;
+      const rIdx = targetBlock.gridY - minY;
+
+      // Board inner offset inside container (includes p-10 = 40px padding + any auto centering)
+      const boardOffsetLeft = inner.offsetLeft;
+      const boardOffsetTop = inner.offsetTop;
+
+      const tileCenterX = boardOffsetLeft + cIdx * targetPitch + targetTileSize / 2;
+      const tileCenterY = boardOffsetTop + rIdx * targetPitch + targetTileSize / 2;
+
+      const targetScrollLeft = Math.max(0, tileCenterX - container.clientWidth / 2);
+      const targetScrollTop = Math.max(0, tileCenterY - container.clientHeight / 2);
+
+      container.scrollTo({
+        left: targetScrollLeft,
+        top: targetScrollTop,
+        behavior: smooth ? 'smooth' : 'auto',
+      });
+    },
+    [minX, minY]
+  );
+
+  // Center the camera whenever selectedId or tileSize changes
+  useEffect(() => {
+    if (!activeBlock) return;
+    const smooth = hasCenteredInitially.current;
+    // Wait one animation frame so DOM dimensions reflect the new tileSize before computing scroll offsets
+    const frame = requestAnimationFrame(() => {
+      panToBlock(activeBlock, tileSize, smooth);
+      hasCenteredInitially.current = true;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeBlock, tileSize, panToBlock]);
+
+  if (!initialBlocks || initialBlocks.length === 0) {
+    return (
+      <div className="p-8 text-center text-sm font-semibold text-neutral-600">
+        No blocks found for this course.
+      </div>
+    );
+  }
+
+  /** Clicking any tile selects it, zooms in to FOCUS_ZOOM_SIZE, and smoothly pans to center it */
+  function handleSelectTile(block: GridBlockItem) {
+    setSelectedId(block.id);
+    setTileSize((prev) => Math.max(prev, FOCUS_ZOOM_SIZE));
+  }
 
   // River runs vertically down column x = 2 whenever the map spans across x >= 2
   const hasRiver = Math.max(...xs) >= 2;
@@ -194,7 +249,6 @@ export default function KnowledgeLandscape({
       const x = minX + cIdx;
       const block = initialBlocks.find((b) => b.gridX === x && b.gridY === y);
       const isRevealedOrBetter = block && block.status !== 'clouded';
-      // Keep the open water channel visible even through fog so the river geography reads clearly
       const isOpenRiverWater = hasRiver && x === 2 && !block;
 
       if (!isRevealedOrBetter && !isOpenRiverWater) {
@@ -249,6 +303,17 @@ export default function KnowledgeLandscape({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Center Camera on Selected Tile */}
+            <button
+              type="button"
+              onClick={() => panToBlock(activeBlock, tileSize, true)}
+              title="Center Camera on Selected Tile"
+              className="flex items-center gap-1 border-2 border-neutral-900 bg-white px-2.5 py-1 text-xs font-bold text-neutral-900 hover:bg-neutral-100"
+            >
+              <Crosshair className="h-3.5 w-3.5 text-red-600" />
+              Center
+            </button>
+
             {/* Character Switcher */}
             <div className="flex items-center gap-1.5 border-2 border-neutral-900 bg-white px-2.5 py-1 text-xs font-bold">
               <Compass className="h-3.5 w-3.5 text-red-600" />
@@ -279,7 +344,7 @@ export default function KnowledgeLandscape({
               <span className="px-2 text-[11px] font-black">{tileSize}px</span>
               <button
                 type="button"
-                onClick={() => setTileSize((s) => Math.min(134, s + 14))}
+                onClick={() => setTileSize((s) => Math.min(144, s + 14))}
                 className="p-1.5 hover:bg-neutral-100"
                 title="Zoom In"
               >
@@ -302,9 +367,13 @@ export default function KnowledgeLandscape({
         </div>
 
         {/* Scrollable Board with River Channel + Continuous Cloud Canopy */}
-        <div className="my-auto max-h-[75vh] overflow-auto border-2 border-neutral-300 bg-neutral-200/70 p-10 shadow-inner">
+        <div
+          ref={boardContainerRef}
+          className="relative my-auto max-h-[75vh] overflow-auto scroll-smooth border-2 border-neutral-300 bg-neutral-200/70 p-16 shadow-inner"
+        >
           <div
-            className="relative mx-auto"
+            ref={boardInnerRef}
+            className="relative mx-auto transition-[width,height] duration-300 ease-out"
             style={{
               width: `${cols * pitch - gap}px`,
               height: `${rows * pitch - gap}px`,
@@ -321,9 +390,8 @@ export default function KnowledgeLandscape({
                   width: `${tileSize + gap}px`,
                   height: '100%',
                 }}
-                className="pointer-events-none z-0 overflow-hidden border-x-4 border-sky-800/40 bg-gradient-to-b from-sky-500 via-cyan-600 to-sky-600 shadow-[inset_0_0_24px_rgba(3,105,161,0.55)]"
+                className="pointer-events-none z-0 overflow-hidden border-x-4 border-sky-800/40 bg-gradient-to-b from-sky-500 via-cyan-600 to-sky-600 shadow-[inset_0_0_24px_rgba(3,105,161,0.55)] transition-all duration-300"
               >
-                {/* Animated SVG water ripples & river current lines */}
                 <svg className="h-full w-full opacity-35" xmlns="http://www.w3.org/2000/svg">
                   <defs>
                     <pattern
@@ -362,7 +430,7 @@ export default function KnowledgeLandscape({
 
             {/* LAYER 1: Underlying Square Tile Board */}
             <div
-              className="relative z-10 grid"
+              className="relative z-10 grid transition-all duration-300 ease-out"
               style={{
                 gap: `${gap}px`,
                 gridTemplateColumns: `repeat(${cols}, ${tileSize}px)`,
@@ -376,7 +444,6 @@ export default function KnowledgeLandscape({
                     (b) => b.gridX === x && b.gridY === y
                   );
 
-                  // Open water cell on the river channel (no bridge at this gridY)
                   if (!block && hasRiver && x === 2) {
                     return (
                       <div
@@ -388,7 +455,6 @@ export default function KnowledgeLandscape({
                     );
                   }
 
-                  // Uncharted land off the edges of the syllabus
                   if (!block) {
                     return (
                       <div
@@ -404,7 +470,6 @@ export default function KnowledgeLandscape({
                   const isBridge = isBridgeTile(block);
                   const isSelected = block.id === activeBlock.id;
 
-                  // Clouded concept tile (hidden beneath the continuous cloud canopy)
                   if (isClouded) {
                     return (
                       <div
@@ -418,26 +483,24 @@ export default function KnowledgeLandscape({
                     );
                   }
 
-                  // DISTINCT RIVER BRIDGE / BOSS TILE VISUAL
                   if (isBridge) {
                     return (
                       <button
                         key={block.id}
                         type="button"
-                        onClick={() => setSelectedId(block.id)}
+                        onClick={() => handleSelectTile(block)}
                         style={{
                           width: `${tileSize + 14}px`,
                           marginLeft: '-7px',
                         }}
-                        className={`relative flex aspect-square flex-col justify-between border-[3px] p-2 text-left transition-all duration-200 ${
+                        className={`relative flex aspect-square flex-col justify-between border-[3px] p-2 text-left transition-all duration-300 ${
                           isGold
                             ? 'border-amber-500 bg-gradient-to-br from-neutral-900 via-amber-950 to-neutral-900 text-amber-200 shadow-[0_6px_0_#d97706,0_10px_18px_rgba(0,0,0,0.45)]'
                             : isCleared
                             ? 'border-red-500 bg-neutral-900 text-white shadow-[0_6px_0_#dc2626,0_10px_18px_rgba(0,0,0,0.4)]'
                             : 'border-sky-300 bg-slate-900 text-white shadow-[0_6px_0_#0284c7,0_10px_18px_rgba(0,0,0,0.45)] hover:-translate-y-0.5 hover:border-red-500'
-                        } ${isSelected ? 'z-20 scale-[1.07] ring-4 ring-red-500/60' : 'z-10'}`}
+                        } ${isSelected ? 'z-20 scale-[1.08] ring-4 ring-red-500/60' : 'z-10'}`}
                       >
-                        {/* Bridge deck plank grooves on left & right edges */}
                         <span
                           aria-hidden="true"
                           className="pointer-events-none absolute inset-y-1 -left-1.5 w-1 bg-amber-500/80"
@@ -468,19 +531,18 @@ export default function KnowledgeLandscape({
                     );
                   }
 
-                  // STANDARD LAND TILE
                   return (
                     <button
                       key={block.id}
                       type="button"
-                      onClick={() => setSelectedId(block.id)}
-                      className={`relative flex aspect-square flex-col justify-between border-2 p-2 text-left transition-all duration-200 ${
+                      onClick={() => handleSelectTile(block)}
+                      className={`relative flex aspect-square flex-col justify-between border-2 p-2 text-left transition-all duration-300 ${
                         isGold
                           ? 'border-amber-600 bg-gradient-to-br from-amber-300 via-amber-400 to-amber-500 text-neutral-950 shadow-[inset_0_0_0_2px_#fef3c7]'
                           : isCleared
                           ? 'border-red-600 bg-red-50 text-neutral-900 shadow-[0_2px_0_#dc2626]'
                           : 'border-neutral-900 bg-white text-neutral-900 shadow-[0_2px_0_#0a0a0a] hover:-translate-y-0.5 hover:border-red-600'
-                      } ${isSelected ? 'z-20 scale-[1.06] ring-4 ring-red-600/40' : 'z-10'}`}
+                      } ${isSelected ? 'z-20 scale-[1.07] ring-4 ring-red-600/40' : 'z-10'}`}
                     >
                       <div className="flex w-full items-center justify-between">
                         <span
@@ -549,8 +611,8 @@ export default function KnowledgeLandscape({
         </div>
 
         <p className="mt-3 text-center text-xs font-medium text-neutral-600">
-          Choose your own path across the West shore, then conquer a{' '}
-          <strong className="text-neutral-900">River Bridge</strong> (2–3 synthesis levels) to
+          Click any tile to zoom in and center your explorer, then conquer{' '}
+          <strong className="text-neutral-900">River Bridges</strong> (2–3 synthesis levels) to
           unlock advanced regions across the water.
         </p>
       </div>
