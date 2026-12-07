@@ -595,7 +595,7 @@ export default function BlockStudyClient({
                       onClick={() => setSelectedOption(idx)}
                       className={`flex w-full items-center justify-between border-2 px-4 py-3.5 text-left text-sm transition ${btnClass}`}
                     >
-                      <span>{opt}</span>
+                      <FormattedText content={opt} inline />
                       {answered && isCorrect && (
                         <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
                       )}
@@ -800,7 +800,7 @@ export default function BlockStudyClient({
                             onClick={() => setInfiniteSelected(idx)}
                             className={`flex w-full items-center justify-between border-2 px-4 py-3.5 text-left text-sm transition ${btnClass}`}
                           >
-                            <span>{opt}</span>
+                            <FormattedText content={opt} inline />
                             {infiniteAnswered && isCorrect && (
                               <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
                             )}
