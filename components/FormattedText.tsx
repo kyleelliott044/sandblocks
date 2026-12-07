@@ -18,9 +18,9 @@ function normalizeToString(value: unknown): string {
 /** Normalizes raw ASCII/Unicode math from legacy cached blocks into valid LaTeX */
 function toValidLatex(expr: string): string {
   return expr
-    .replace(/∑/g, '\\sum')
-    .replace(/∏/g, '\\prod')
-    .replace(/∫/g, '\\int')
+    .replace(/∑/g, '\\sum ')
+    .replace(/∏/g, '\\prod ')
+    .replace(/∫/g, '\\int ')
     .replace(/·/g, '\\cdot ')
     .replace(/×/g, '\\times ')
     .replace(/⊥/g, '\\perp ')
@@ -41,8 +41,14 @@ function toValidLatex(expr: string): string {
     .replace(/σ/g, '\\sigma ')
     .replace(/√\(([^()]+)\)/g, '\\sqrt{$1}')
     .replace(/\|\|([^|]+)\|\|/g, '\\|$1\\|')
+    // (numerator) / (denominator) -> \frac{numerator}{denominator}
     .replace(/\(([^()]+)\)\s*\/\s*\(([^()]+)\)/g, '\\frac{$1}{$2}')
-    .replace(/\(([^()/]+)\s+\/\s+([^()/]+)\)/g, '\\left(\\frac{$1}{$2}\\right)')
+    // (numerator / denominator) -> \left(\frac{numerator}{denominator}\right)
+    .replace(/\(([^()/]+)\s*\/\s*([^()/]+)\)/g, '\\left(\\frac{$1}{$2}\\right)')
+    // singleTerm / (denominator) -> \frac{singleTerm}{denominator}
+    .replace(/([a-zA-Z0-9\\|]+)\s*\/\s*\(([^()]+)\)/g, '\\frac{$1}{$2}')
+    // (numerator) / singleTerm -> \frac{numerator}{singleTerm}
+    .replace(/\(([^()]+)\)\s*\/\s*([a-zA-Z0-9\\|]+)/g, '\\frac{$1}{$2}')
     .replace(/proj_([a-zA-Zα-ωΑ-Ω\\]+)/g, '\\operatorname{proj}_{$1}')
     .replace(/<=>/g, '\\iff ')
     .replace(/->/g, '\\to ')
@@ -67,24 +73,30 @@ function renderKatexHtml(latex: string, displayMode: boolean): string {
 function autoWrapLegacyMath(text: string): string {
   if (text.includes('$')) return text;
 
-  // Only treat an entire line as pure math if it contains NO 2+ letter English prose words
-  // (ignoring known math function names like cos, sin, tan, det, tr, dim, proj, span, nul)
+  // Treat entire line as math only if it contains no 2+ letter English prose words
   const strippedMathFuncs = text.replace(
     /\b(cos|sin|tan|sec|csc|cot|log|ln|exp|det|tr|dim|rank|nullity|proj|span|Nul|Col|Row|diag|max|min)\b/gi,
     ''
   );
   const hasProseWords = /[a-zA-Z]{2,}/.test(strippedMathFuncs);
-  const hasMathStructure = /[=<>⊥⇔→∑∏∫√·×]|\|\||_\{|\^\{/.test(text);
+  const hasMathStructure = /[=<>⊥⇔→∑∏∫√·×]|\|\||_\{|\^\{|\)\s*\//.test(text);
 
   if (!hasProseWords && hasMathStructure) {
     return `$${text}$`;
   }
 
-  // Otherwise wrap only compact math tokens (no spaces around English words)
+  // Wrap inline math expressions, keeping parenthesized groups like (α · β)/(||α||||β||) intact
   return text.replace(
-    /(\|\|[^|\s]+\|\|(?:_\{[^}]+\}|_[a-zA-Z0-9]+|\^\{[^}]+\}|\^[a-zA-Z0-9+-]+)?|√\([^()\s]+\)|proj_[a-zA-Zα-ωΑ-Ω]+\s*[a-zA-Zα-ωΑ-Ω]+|[a-zA-Zα-ωΑ-Ω0-9()·⊥⇔+\-*/=^_{}|\\]+(?:[_^·⊥⇔]|∑|√)[a-zA-Zα-ωΑ-Ω0-9()·⊥⇔+\-*/=^_{}|\\]*)/g,
+    /(\|\|[^|\s]+\|\|(?:_\{[^}]+\}|_[a-zA-Z0-9]+|\^\{[^}]+\}|\^[a-zA-Z0-9+-]+)?|√\([^()]+\)|proj_[a-zA-Zα-ωΑ-Ω]+\s*[a-zA-Zα-ωΑ-Ω]+|(?:[a-zA-Zα-ωΑ-Ω0-9_^{}|\\]+|\([^()]+\))(?:(?:\s*[=·⊥⇔+\-*/]\s*|\s*[_^]\s*|\s+)(?:[a-zA-Zα-ωΑ-Ω0-9_^{}|\\]+|\([^()]+\)))*)/g,
     (match) => {
-      if (/^[a-zA-Z-]+$/.test(match)) return match;
+      // Only wrap if it actually contains math symbols/operators (not plain English words)
+      if (!/[=·⊥⇔+\-*/_^∑∏∫√]|\|\|/.test(match)) return match;
+      // Do not wrap plain prose phrases that happen to have a hyphen or slash
+      const withoutFuncs = match.replace(
+        /\b(cos|sin|tan|sec|csc|cot|log|ln|exp|det|tr|dim|rank|nullity|proj|span|Nul|Col|Row|diag|max|min)\b/gi,
+        ''
+      );
+      if (/[a-zA-Z]{2,}/.test(withoutFuncs)) return match;
       return `$${match}$`;
     }
   );
