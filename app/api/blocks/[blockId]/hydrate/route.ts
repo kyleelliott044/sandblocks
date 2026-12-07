@@ -104,7 +104,7 @@ Generate:
 4. "goldMastery": { "scenarioPrompt": "Demanding synthesis challenge unlocked after Level 5", "rubricCriteria": ["Point 1", "Point 2", "Point 3"], "referenceSolution": "Complete ideal solution" }.
 
 Math Formatting Rule:
-- Wrap mathematical expressions in $...$ (e.g., $\alpha \cdot \beta = \sum_{i=1}^{n} \alpha_i \beta_i = \alpha^T \beta$, $\|\alpha\| = \sqrt{\alpha \cdot \alpha}$, $\cos\theta = \frac{\alpha \cdot \beta}{\|\alpha\|\|\beta\|}$). Never write raw un-delimited ASCII like `_{i=1}^n` or `||a||||b||`.
+- Wrap mathematical expressions in $...$ (e.g., $\alpha \cdot \beta = \sum_{i=1}^{n} \alpha_i \beta_i = \alpha^T \beta$, $\|\alpha\| = \sqrt{\alpha \cdot \alpha}$, $\cos\theta = \frac{\alpha \cdot \beta}{\|\alpha\|\|\beta\|}$). Never write raw un-delimited ASCII like _{i=1}^n or ||a||||b||.
 
 Respond with ONLY raw valid JSON (no markdown fences):
 {
