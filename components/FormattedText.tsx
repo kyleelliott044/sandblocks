@@ -43,7 +43,7 @@ function toValidLatex(expr: string): string {
     .replace(/\|\|([^|]+)\|\|/g, '\\|$1\\|')
     .replace(/\(([^()]+)\)\s*\/\s*\(([^()]+)\)/g, '\\frac{$1}{$2}')
     .replace(/\(([^()/]+)\s+\/\s+([^()/]+)\)/g, '\\left(\\frac{$1}{$2}\\right)')
-    .replace(/proj_([a-zA-Z\\]+)/g, '\\operatorname{proj}_{$1}')
+    .replace(/proj_([a-zA-Zα-ωΑ-Ω\\]+)/g, '\\operatorname{proj}_{$1}')
     .replace(/<=>/g, '\\iff ')
     .replace(/->/g, '\\to ')
     .replace(/!=/g, '\\neq ')
@@ -63,21 +63,26 @@ function renderKatexHtml(latex: string, displayMode: boolean): string {
   }
 }
 
-/** Auto-wraps un-delimited math lines (e.g. legacy cached Reference Sheet formulas) in $...$ */
+/** Wraps only isolated math expressions (never prose words) in $...$ for legacy un-delimited text */
 function autoWrapLegacyMath(text: string): string {
   if (text.includes('$')) return text;
 
-  // If the entire line is a formula (contains = or ⇔ with math symbols/operators)
-  const hasMathSymbols = /[∑√⊥⇔·αβγλμθ]|_\{|\^[a-zA-Z0-9]|\|\|/.test(text);
-  const wordCount = text.replace(/[^a-zA-Z\s]/g, '').trim().split(/\s+/).filter(Boolean).length;
+  // Only treat an entire line as pure math if it contains NO 2+ letter English prose words
+  // (ignoring known math function names like cos, sin, tan, det, tr, dim, proj, span, nul)
+  const strippedMathFuncs = text.replace(
+    /\b(cos|sin|tan|sec|csc|cot|log|ln|exp|det|tr|dim|rank|nullity|proj|span|Nul|Col|Row|diag|max|min)\b/gi,
+    ''
+  );
+  const hasProseWords = /[a-zA-Z]{2,}/.test(strippedMathFuncs);
+  const hasMathStructure = /[=<>⊥⇔→∑∏∫√·×]|\|\||_\{|\^\{/.test(text);
 
-  if (hasMathSymbols && wordCount <= 4 && !text.endsWith('.')) {
+  if (!hasProseWords && hasMathStructure) {
     return `$${text}$`;
   }
 
-  // Otherwise wrap inline math tokens inside prose sentences
+  // Otherwise wrap only compact math tokens (no spaces around English words)
   return text.replace(
-    /(\|\|[^|]+\|\|(?:\^[0-9]+)?|√\([^()]+\)|proj_[a-zA-Zα-ωΑ-Ω]+\s*[a-zA-Zα-ωΑ-Ω]+|[a-zA-Zα-ωΑ-Ω0-9()·⊥⇔+\-*/=^_{}|\\]+(?:[_^=·⊥⇔/]|∑|√)[a-zA-Zα-ωΑ-Ω0-9()·⊥⇔+\-*/=^_{}|\\]*)/g,
+    /(\|\|[^|\s]+\|\|(?:_\{[^}]+\}|_[a-zA-Z0-9]+|\^\{[^}]+\}|\^[a-zA-Z0-9+-]+)?|√\([^()\s]+\)|proj_[a-zA-Zα-ωΑ-Ω]+\s*[a-zA-Zα-ωΑ-Ω]+|[a-zA-Zα-ωΑ-Ω0-9()·⊥⇔+\-*/=^_{}|\\]+(?:[_^·⊥⇔]|∑|√)[a-zA-Zα-ωΑ-Ω0-9()·⊥⇔+\-*/=^_{}|\\]*)/g,
     (match) => {
       if (/^[a-zA-Z-]+$/.test(match)) return match;
       return `$${match}$`;
