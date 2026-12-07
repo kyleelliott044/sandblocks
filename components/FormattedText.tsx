@@ -41,15 +41,13 @@ function toValidLatex(expr: string): string {
     .replace(/σ/g, '\\sigma ')
     .replace(/√\(([^()]+)\)/g, '\\sqrt{$1}')
     .replace(/\|\|([^|]+)\|\|/g, '\\|$1\\|')
-    // (numerator) / (denominator) -> \frac{numerator}{denominator}
     .replace(/\(([^()]+)\)\s*\/\s*\(([^()]+)\)/g, '\\frac{$1}{$2}')
-    // (numerator / denominator) -> \left(\frac{numerator}{denominator}\right)
     .replace(/\(([^()/]+)\s*\/\s*([^()/]+)\)/g, '\\left(\\frac{$1}{$2}\\right)')
-    // singleTerm / (denominator) -> \frac{singleTerm}{denominator}
     .replace(/([a-zA-Z0-9\\|]+)\s*\/\s*\(([^()]+)\)/g, '\\frac{$1}{$2}')
-    // (numerator) / singleTerm -> \frac{numerator}{singleTerm}
     .replace(/\(([^()]+)\)\s*\/\s*([a-zA-Z0-9\\|]+)/g, '\\frac{$1}{$2}')
-    .replace(/proj_([a-zA-Zα-ωΑ-Ω\\]+)/g, '\\operatorname{proj}_{$1}')
+    .replace(/proj_\{([^}]+)\}/g, '\\operatorname{proj}_{$1}')
+    .replace(/proj_([a-zA-Zα-ωΑ-Ω0-9\\]+)/g, '\\operatorname{proj}_{$1}')
+    .replace(/\b(cos|sin|tan|sec|csc|cot|log|ln|exp|det|tr|dim|rank|span)\b/g, '\\$1 ')
     .replace(/<=>/g, '\\iff ')
     .replace(/->/g, '\\to ')
     .replace(/!=/g, '\\neq ')
@@ -69,13 +67,13 @@ function renderKatexHtml(latex: string, displayMode: boolean): string {
   }
 }
 
-/** Wraps only isolated math expressions (never prose words) in $...$ for legacy un-delimited text */
+/** Deterministic pre-pass for legacy cached text without $...$ delimiters */
 function autoWrapLegacyMath(text: string): string {
   if (text.includes('$')) return text;
 
-  // Treat entire line as math only if it contains no 2+ letter English prose words
+  // 1. If the entire line is a standalone equation (no 2+ letter English words outside math funcs)
   const strippedMathFuncs = text.replace(
-    /\b(cos|sin|tan|sec|csc|cot|log|ln|exp|det|tr|dim|rank|nullity|proj|span|Nul|Col|Row|diag|max|min)\b/gi,
+    /(?:cos|sin|tan|sec|csc|cot|log|ln|exp|det|tr|dim|rank|nullity|proj|span|Nul|Col|Row|diag|max|min)(?![a-zA-Z])/gi,
     ''
   );
   const hasProseWords = /[a-zA-Z]{2,}/.test(strippedMathFuncs);
@@ -85,21 +83,45 @@ function autoWrapLegacyMath(text: string): string {
     return `$${text}$`;
   }
 
-  // Wrap inline math expressions, keeping parenthesized groups like (α · β)/(||α||||β||) intact
-  return text.replace(
-    /(\|\|[^|\s]+\|\|(?:_\{[^}]+\}|_[a-zA-Z0-9]+|\^\{[^}]+\}|\^[a-zA-Z0-9+-]+)?|√\([^()]+\)|proj_[a-zA-Zα-ωΑ-Ω]+\s*[a-zA-Zα-ωΑ-Ω]+|(?:[a-zA-Zα-ωΑ-Ω0-9_^{}|\\]+|\([^()]+\))(?:(?:\s*[=·⊥⇔+\-*/]\s*|\s*[_^]\s*|\s+)(?:[a-zA-Zα-ωΑ-Ω0-9_^{}|\\]+|\([^()]+\)))*)/g,
-    (match) => {
-      // Only wrap if it actually contains math symbols/operators (not plain English words)
-      if (!/[=·⊥⇔+\-*/_^∑∏∫√]|\|\|/.test(match)) return match;
-      // Do not wrap plain prose phrases that happen to have a hyphen or slash
-      const withoutFuncs = match.replace(
-        /\b(cos|sin|tan|sec|csc|cot|log|ln|exp|det|tr|dim|rank|nullity|proj|span|Nul|Col|Row|diag|max|min)\b/gi,
-        ''
+  // 2. Explicitly wrap known multi-token math constructs inside prose sentences first:
+  //    - proj_α β or proj_{v} u
+  //    - (numerator)/(denominator) e.g. (α · β)/(||α||||β||)
+  //    - (numerator / denominator) e.g. (α·β / α·α)
+  //    - ||v|| or ||v||^2
+  //    - √(...)
+  let out = text
+    .replace(
+      /(proj_(?:\{[^}]+\}|[a-zA-Zα-ωΑ-Ω0-9]+)(?:\s*[a-zA-Zα-ωΑ-Ω0-9_^{}|\\]+)?)/g,
+      '$$$1$$'
+    )
+    .replace(/(\([^()]+\)\s*\/\s*\([^()]+\))/g, '$$$1$$')
+    .replace(/(\([^()/]+\s+\/\s+[^()/]+\))/g, '$$$1$$')
+    .replace(
+      /(\|\|[^|\s]+\|\|(?:_\{[^}]+\}|_[a-zA-Z0-9]+|\^\{[^}]+\}|\^[a-zA-Z0-9+-]+)?)/g,
+      '$$$1$$'
+    )
+    .replace(/(√\([^()]+\))/g, '$$$1$$');
+
+  // 3. Wrap remaining compact symbolic tokens outside $...$ blocks (e.g. α·β = 0, α_i, α^T)
+  const segments = out.split(/(\$[^$]+\$)/g);
+  out = segments
+    .map((seg) => {
+      if (seg.startsWith('$') && seg.endsWith('$')) return seg;
+      return seg.replace(
+        /([a-zA-Zα-ωΑ-Ω0-9_^{}|\\]+(?:[_^·⊥⇔]\s*[a-zA-Zα-ωΑ-Ω0-9_^{}|\\]+)+|[∑∏∫][^,.;:!?]*)/g,
+        (match) => {
+          const check = match.replace(
+            /(?:cos|sin|tan|sec|csc|cot|log|ln|exp|det|tr|dim|rank|proj|span)(?![a-zA-Z])/gi,
+            ''
+          );
+          if (/[a-zA-Z]{2,}/.test(check)) return match;
+          return `$${match.trim()}$`;
+        }
       );
-      if (/[a-zA-Z]{2,}/.test(withoutFuncs)) return match;
-      return `$${match}$`;
-    }
-  );
+    })
+    .join('');
+
+  return out;
 }
 
 function parseInline(text: string): React.ReactNode[] {
