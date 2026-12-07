@@ -9,6 +9,9 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
 
+export type CourseDomain = 'math' | 'econ' | 'finance' | 'misc';
+export type BlockTileType = 'standard' | 'bridge';
+
 export type PracticeQuestion = {
   type: 'mcq' | 'scenario_mcq' | 'true_false' | 'fill_in_blank';
   prompt: string;
@@ -20,7 +23,7 @@ export type PracticeQuestion = {
 };
 
 export type LessonLevel = {
-  levelNumber: number; // 1..5
+  levelNumber: number; // 1..5 (or 1..3 for bridge tiles)
   stageTitle: string;
   biteSizedLesson: string;
   keyTakeaway: string;
@@ -49,6 +52,7 @@ export const courses = pgTable('courses', {
   id: serial('id').primaryKey(),
   title: text('title').notNull(),
   description: text('description').notNull(),
+  domain: text('domain').$type<CourseDomain>().default('misc').notNull(),
   sourceMarkdown: text('source_markdown').default('').notNull(),
   characterSkin: text('character_skin').default('red-knight').notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -64,6 +68,7 @@ export const blocks = pgTable(
     slug: text('slug').notNull(),
     title: text('title').notNull(),
     conceptScope: text('concept_scope').default('').notNull(),
+    tileType: text('tile_type').$type<BlockTileType>().default('standard').notNull(),
     gridX: integer('grid_x').notNull(),
     gridY: integer('grid_y').notNull(),
     prerequisiteSlugs: jsonb('prerequisite_slugs').$type<string[]>().default([]).notNull(),
