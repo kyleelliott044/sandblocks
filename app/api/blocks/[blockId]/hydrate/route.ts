@@ -8,6 +8,7 @@ import {
   LessonLevel,
   ReferenceSheetData,
   PracticeQuestion,
+  CourseDomain,
 } from '@/db/schema';
 import { eq } from 'drizzle-orm';
 
@@ -37,6 +38,27 @@ function parseModelJson(raw: string) {
   }
 }
 
+function getDomainPedagogy(domain: CourseDomain): string {
+  switch (domain) {
+    case 'math':
+      return `Subject Lens — MATHEMATICS (Concrete-to-Abstract Induction):
+- Level 1 MUST start with a small, concrete numerical instance (e.g., a 2x2 matrix or 2D/3D vectors with simple integers) before generalizing upward to abstract symbols in Level 2.
+- Emphasize hypothesis boundaries (what fails if symmetry, independence, or invertibility is dropped) and symbolic precision.`;
+    case 'econ':
+      return `Subject Lens — ECONOMICS (Causal Chains & Comparative Statics):
+- Level 1 MUST start with a concrete 2-agent or 2-good scenario before generalizing upward to formal curves, elasticities, or equilibrium conditions in Level 2.
+- Emphasize step-by-step causal chains (Shock -> Mechanism -> Equilibrium), distinguishing shifts vs. movements along curves, and policy tradeoffs.`;
+    case 'finance':
+      return `Subject Lens — FINANCE (Cash Flows & Risk Sensitivities):
+- Level 1 MUST start with a concrete dollar/cash-flow example (e.g., a 2-period bond, single option payoff, or simple balance sheet) before generalizing upward to pricing formulas and Greeks/risk metrics in Level 2.
+- Emphasize directional sensitivity ("if rates/vol move by X, what happens to value and why?") and no-arbitrage boundaries.`;
+    default:
+      return `Subject Lens — GENERAL / MISCELLANEOUS (First-Principles Induction):
+- Level 1 MUST start with a vivid, concrete real-world case before generalizing upward to the broader mental model or framework in Level 2.
+- Emphasize plain-English causal intuition, structural edge cases, and real-world failure modes.`;
+  }
+}
+
 export async function POST(
   _req: Request,
   { params }: { params: Promise<{ blockId: string }> }
@@ -53,6 +75,9 @@ export async function POST(
       return NextResponse.json({ error: 'Block not found' }, { status: 404 });
     }
 
+    const isBridge = block.tileType === 'bridge' || block.gridX === 2;
+    const expectedMinLevels = isBridge ? 2 : 5;
+
     const existingSmall =
       typeof block.smallHurdle === 'string'
         ? JSON.parse(block.smallHurdle)
@@ -63,11 +88,12 @@ export async function POST(
         ? JSON.parse(block.largeHurdle)
         : block.largeHurdle;
 
-    // Return cached 5-level curriculum if it already has 5 levels with 6+ questions per level
+    // Return cached curriculum if already hydrated for the right tile type
     if (
       block.isHydrated &&
       Array.isArray(existingSmall?.levels) &&
-      existingSmall.levels.length >= 5 &&
+      existingSmall.levels.length >= expectedMinLevels &&
+      (!isBridge || existingSmall.levels.length <= 3) &&
       (existingSmall.levels[0]?.questions?.length ?? 0) >= 6
     ) {
       return NextResponse.json({
@@ -75,6 +101,7 @@ export async function POST(
           id: block.id,
           courseId: block.courseId,
           title: block.title,
+          tileType: isBridge ? 'bridge' : 'standard',
           gridX: Number(block.gridX),
           gridY: Number(block.gridY),
           currentLevel: Number(block.currentLevel ?? 1),
@@ -97,21 +124,47 @@ export async function POST(
       .from(courses)
       .where(eq(courses.id, block.courseId));
 
-    const systemPrompt = `You are designing a thorough, Duolingo-style 5-level micro-learning curriculum for ONE narrow, atomic concept in Sandblocks.
+    const domain = (course?.domain as CourseDomain) || 'misc';
+
+    // Gather neighboring blocks so Bridge tiles explicitly synthesize their connected shore concepts
+    const allCourseBlocks = await db
+      .select()
+      .from(blocks)
+      .where(eq(blocks.courseId, block.courseId));
+
+    const adjacentConcepts = allCourseBlocks
+      .filter(
+        (b) =>
+          Math.abs(b.gridX - block.gridX) + Math.abs(b.gridY - block.gridY) === 1
+      )
+      .map((b) => `${b.title} (${b.conceptScope})`);
+
+    const levelInstructions = isBridge
+      ? `3. "levels": Exactly 3 intensive BRIDGE / BOSS synthesis rounds (6–7 questions per level) that unite the West-shore concepts into the East-shore frontier:
+  - Level 1 ("Cross-Concept Connection" — Open Reference): 3-sentence synthesis bridging the adjacent West-shore concepts + 6 scenario questions testing how they interact.
+  - Level 2 ("Multi-Variable Stress Test" — Closed Book): Micro-lesson on combined mechanics + 7 multi-step analytical questions without the reference sheet.
+  - Level 3 ("River Crossing Boss Gauntlet" — Closed Book): Brief recap + 7 synthesis questions where at least 4 MUST be "fill_in_blank" questions (with "_____" in the prompt, "options": [], "correctIndex": 0, "placeholder": "Short answer...", and "acceptedAnswers": ["exact answer", "equivalent form"]) and 2–3 tough "scenario_mcq" questions.`
+      : `3. "levels": Exactly 5 progressive rounds. EVERY level MUST contain 7 to 8 distinct, high-signal questions (35-40 questions total across the 5 levels) following an inductive concrete-to-abstract arc:
+  - Level 1 ("Concrete Anchor & Intuition" — Open Reference): Start with a concrete small-scale numerical/real-world example (generalizing upward) + 7 baseline MCQs & True/False checks gauging intuition.
+  - Level 2 ("Generalization, Rules & Formulas" — Open Reference): Generalize from Level 1's concrete case to the formal theorem/rule/formula + 7 questions testing definitions, thresholds, and direct calculations.
+  - Level 3 ("Worked Examples & Application" — Closed Book): Step-by-step worked example in the lesson card + 8 scenario questions applying the concept from pure memory.
+  - Level 4 ("Edge Cases & Exam Traps" — Closed Book): Micro-lesson on subtle distinctions and broken assumptions + 8 tricky exam-style MCQs.
+  - Level 5 ("Full Mastery Sprint" — Closed Book): Brief recap + 8 synthesis questions where at least 5 MUST be "fill_in_blank" questions (with a clear "_____" blank in the prompt, "options": [], "correctIndex": 0, "placeholder": "Short answer...", and "acceptedAnswers": ["exact answer", "equivalent form"]) and 2–3 tough "scenario_mcq" questions.`;
+
+    const systemPrompt = `You are designing a rigorous, inductive mastery curriculum for ONE concept tile in Sandblocks (${
+      isBridge ? 'RIVER BRIDGE / BOSS TILE (3 Levels)' : 'STANDARD CONCEPT TILE (5 Levels)'
+    }).
+
+${getDomainPedagogy(domain)}
 
 Generate:
-1. "explainedSimply": 2-sentence ultra-clear summary of what this concept means in plain English.
-2. "referenceSheet": A quick-reference cheat sheet shown during Levels 1-2 (and locked during Levels 3-5):
-  - "formulas": Array of 2-4 exact formulas, equations, thresholds, or rule definitions (if non-mathematical, list formal rule definitions).
-  - "keyFacts": Array of 3-5 essential facts, numbers, or conditions to remember.
-  - "watchOuts": Array of 2-3 classic exam traps or common misconceptions.
-3. "levels": Exactly 5 progressive rounds. EVERY level MUST contain 7 to 8 distinct, high-signal questions (35-40 questions total across the 5 levels) so the learner genuinely masters the concept:
-  - Level 1 ("Core Intuition & Baseline" — Open Reference): 2-3 sentence plain-English intro + 7 baseline MCQs & True/False checks gauging initial understanding.
-  - Level 2 ("Rules, Formulas & Mechanics" — Open Reference): 3-4 sentence micro-lesson on exact rules/formulas + 7 questions testing definitions, thresholds, and direct calculations.
-  - Level 3 ("Worked Examples & Application" — Closed Book): Step-by-step worked example in the lesson card + 8 scenario questions applying the concept without the reference sheet.
-  - Level 4 ("Edge Cases & Exam Traps" — Closed Book): Micro-lesson on subtle distinctions and exceptions + 8 tricky exam-style MCQs.
-  - Level 5 ("Full Mastery Sprint" — Closed Book): Brief recap + 8 synthesis questions where at least 5 MUST be "fill_in_blank" questions (with a clear "_____" blank in the prompt, "options": [], "correctIndex": 0, "placeholder": "Short answer...", and "acceptedAnswers": ["exact answer", "equivalent form"]) and 2-3 tough "scenario_mcq" questions.
-4. "goldMastery": { "scenarioPrompt": "Demanding synthesis challenge unlocked after Level 5", "rubricCriteria": ["Point 1", "Point 2", "Point 3"], "referenceSolution": "Complete ideal solution" }.
+1. "explainedSimply": 2-sentence ultra-clear summary of what this concept means in plain English (no jargon walls).
+2. "referenceSheet": A quick-reference cheat sheet shown during Levels 1-2 (and locked during Levels 3+):
+  - "formulas": Array of 2-4 exact formulas, equations, thresholds, or formal rule definitions.
+  - "keyFacts": Array of 3-5 essential facts, causal links, or conditions to remember.
+  - "watchOuts": Array of 2-3 classic exam traps or broken-assumption pitfalls.
+${levelInstructions}
+4. "goldMastery": { "scenarioPrompt": "Feynman synthesis prompt asking the student to explain WHY the mechanism works in plain English and what breaks if a key condition fails", "rubricCriteria": ["Plain-English causal intuition", "Technical/formal accuracy", "Edge-case failure awareness"], "referenceSolution": "Complete ideal plain-English + formal solution" }.
 
 Question Integrity & Math Formatting Rules:
 - Always output "explanation" BEFORE "correctIndex" and "acceptedAnswers" in every question object so you compute the exact arithmetic first and verify that options[correctIndex] or acceptedAnswers matches your explanation 100%.
@@ -129,7 +182,7 @@ Respond with ONLY raw valid JSON (no markdown fences):
   "levels": [
     {
       "levelNumber": 1,
-      "stageTitle": "Core Intuition & Baseline",
+      "stageTitle": "...",
       "biteSizedLesson": "...",
       "keyTakeaway": "...",
       "questions": [
@@ -139,23 +192,6 @@ Respond with ONLY raw valid JSON (no markdown fences):
           "options": ["Option A", "Option B", "Option C", "Option D"],
           "explanation": "Step-by-step verification",
           "correctIndex": 0
-        }
-      ]
-    },
-    {
-      "levelNumber": 5,
-      "stageTitle": "Full Mastery Sprint",
-      "biteSizedLesson": "...",
-      "keyTakeaway": "...",
-      "questions": [
-        {
-          "type": "fill_in_blank",
-          "prompt": "If $A$ is orthogonal, then $A^{-1} = $ _____.",
-          "options": [],
-          "explanation": "By definition of an orthogonal matrix, $A^T A = I$, so $A^{-1} = A^T$.",
-          "correctIndex": 0,
-          "acceptedAnswers": ["A^T", "A transpose"],
-          "placeholder": "e.g. A^T"
         }
       ]
     }
@@ -185,8 +221,11 @@ Respond with ONLY raw valid JSON (no markdown fences):
             role: 'user',
             content: JSON.stringify({
               courseTitle: course?.title ?? '',
+              domain,
+              tileType: isBridge ? 'bridge' : 'standard',
               blockTitle: block.title,
               conceptScope: block.conceptScope,
+              connectedNeighborConcepts: adjacentConcepts,
               referenceContext: (course?.sourceMarkdown ?? '').slice(0, 3500),
             }),
           },
@@ -224,8 +263,11 @@ Respond with ONLY raw valid JSON (no markdown fences):
         : [],
     };
 
+    const maxAllowedLevels = isBridge ? 3 : 5;
+    const finalLevelForBlanks = isBridge ? 3 : 5;
+
     const safeLevels: LessonLevel[] = Array.isArray(generated.levels)
-      ? generated.levels.slice(0, 5).map((lvl, idx) => {
+      ? generated.levels.slice(0, maxAllowedLevels).map((lvl, idx) => {
           const levelNum = idx + 1;
           return {
             levelNumber: levelNum,
@@ -235,7 +277,7 @@ Respond with ONLY raw valid JSON (no markdown fences):
             questions: Array.isArray(lvl.questions)
               ? lvl.questions.map((q: PracticeQuestion) => {
                   const isFillBlank =
-                    levelNum === 5 &&
+                    levelNum === finalLevelForBlanks &&
                     (q.type === 'fill_in_blank' ||
                       (Array.isArray(q.acceptedAnswers) && q.acceptedAnswers.length > 0));
 
@@ -290,6 +332,7 @@ Respond with ONLY raw valid JSON (no markdown fences):
         id: updated.id,
         courseId: updated.courseId,
         title: updated.title,
+        tileType: isBridge ? 'bridge' : 'standard',
         gridX: Number(updated.gridX),
         gridY: Number(updated.gridY),
         currentLevel: Number(updated.currentLevel ?? 1),
