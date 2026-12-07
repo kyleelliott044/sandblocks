@@ -14,6 +14,16 @@ import { eq } from 'drizzle-orm';
 
 export const dynamic = 'force-dynamic';
 
+const MODEL_FALLBACK_CHAIN = [
+  'openai/gpt-oss-120b',
+  'openai/gpt-oss-20b',
+  'llama-3.3-70b-versatile',
+];
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function parseModelJson(raw: string) {
   const cleaned = raw.replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
   const start = cleaned.indexOf('{');
@@ -41,22 +51,66 @@ function parseModelJson(raw: string) {
 function getDomainPedagogy(domain: CourseDomain): string {
   switch (domain) {
     case 'math':
-      return `Subject Lens — MATHEMATICS (Concrete-to-Abstract Induction):
-- Level 1 MUST start with a small, concrete numerical instance (e.g., a 2x2 matrix or 2D/3D vectors with simple integers) before generalizing upward to abstract symbols in Level 2.
-- Emphasize hypothesis boundaries (what fails if symmetry, independence, or invertibility is dropped) and symbolic precision.`;
+      return 'MATH: Level 1 starts with a small concrete numerical example (e.g. 2x2 matrix or 2D/3D vectors) before generalizing upward to formal theorems in Level 2. Test hypothesis boundaries and symbolic precision.';
     case 'econ':
-      return `Subject Lens — ECONOMICS (Causal Chains & Comparative Statics):
-- Level 1 MUST start with a concrete 2-agent or 2-good scenario before generalizing upward to formal curves, elasticities, or equilibrium conditions in Level 2.
-- Emphasize step-by-step causal chains (Shock -> Mechanism -> Equilibrium), distinguishing shifts vs. movements along curves, and policy tradeoffs.`;
+      return 'ECON: Level 1 starts with a concrete 2-agent/2-good case before generalizing to curves and equilibrium conditions in Level 2. Test causal chains (Shock -> Mechanism -> Equilibrium) and curve shifts vs movements.';
     case 'finance':
-      return `Subject Lens — FINANCE (Cash Flows & Risk Sensitivities):
-- Level 1 MUST start with a concrete dollar/cash-flow example (e.g., a 2-period bond, single option payoff, or simple balance sheet) before generalizing upward to pricing formulas and Greeks/risk metrics in Level 2.
-- Emphasize directional sensitivity ("if rates/vol move by X, what happens to value and why?") and no-arbitrage boundaries.`;
+      return 'FINANCE: Level 1 starts with a concrete cash-flow/dollar example before generalizing to valuation formulas and risk sensitivities in Level 2. Test directional sensitivity and no-arbitrage bounds.';
     default:
-      return `Subject Lens — GENERAL / MISCELLANEOUS (First-Principles Induction):
-- Level 1 MUST start with a vivid, concrete real-world case before generalizing upward to the broader mental model or framework in Level 2.
-- Emphasize plain-English causal intuition, structural edge cases, and real-world failure modes.`;
+      return 'GENERAL: Level 1 starts with a concrete real-world example before generalizing to the core mental model in Level 2. Test plain-English causal intuition and failure modes.';
   }
+}
+
+async function callGroqWithFallback(systemPrompt: string, userContent: string) {
+  let lastError = 'Groq API request failed.';
+
+  for (let i = 0; i < MODEL_FALLBACK_CHAIN.length; i++) {
+    const model = MODEL_FALLBACK_CHAIN[i];
+    const isGptOss = model.startsWith('openai/gpt-oss');
+
+    const payload: Record<string, unknown> = {
+      model,
+      temperature: 0.25,
+      max_completion_tokens: 4500,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userContent },
+      ],
+    };
+
+    if (isGptOss) {
+      payload.reasoning_effort = 'low';
+    }
+
+    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (response.ok) {
+      const data = await response.json();
+      const content = data.choices?.[0]?.message?.content || '';
+      return parseModelJson(content);
+    }
+
+    const errJson = await response.json().catch(() => null);
+    const detail = errJson?.error?.message || (await response.text());
+    lastError = `Groq API error (${response.status}) on ${model}: ${detail}`;
+
+    if (response.status === 429 || response.status >= 500) {
+      await sleep(500 * (i + 1));
+      continue;
+    }
+
+    throw new Error(lastError);
+  }
+
+  throw new Error(lastError);
 }
 
 export async function POST(
@@ -88,13 +142,12 @@ export async function POST(
         ? JSON.parse(block.largeHurdle)
         : block.largeHurdle;
 
-    // Return cached curriculum if already hydrated for the right tile type
     if (
       block.isHydrated &&
       Array.isArray(existingSmall?.levels) &&
       existingSmall.levels.length >= expectedMinLevels &&
       (!isBridge || existingSmall.levels.length <= 3) &&
-      (existingSmall.levels[0]?.questions?.length ?? 0) >= 6
+      (existingSmall.levels[0]?.questions?.length ?? 0) >= 5
     ) {
       return NextResponse.json({
         block: {
@@ -126,7 +179,6 @@ export async function POST(
 
     const domain = (course?.domain as CourseDomain) || 'misc';
 
-    // Gather neighboring blocks so Bridge tiles explicitly synthesize their connected shore concepts
     const allCourseBlocks = await db
       .select()
       .from(blocks)
@@ -137,48 +189,39 @@ export async function POST(
         (b) =>
           Math.abs(b.gridX - block.gridX) + Math.abs(b.gridY - block.gridY) === 1
       )
-      .map((b) => `${b.title} (${b.conceptScope})`);
+      .map((b) => `${b.title}: ${b.conceptScope}`);
 
     const levelInstructions = isBridge
-      ? `3. "levels": Exactly 3 intensive BRIDGE / BOSS synthesis rounds (6–7 questions per level) that unite the West-shore concepts into the East-shore frontier:
-  - Level 1 ("Cross-Concept Connection" — Open Reference): 3-sentence synthesis bridging the adjacent West-shore concepts + 6 scenario questions testing how they interact.
-  - Level 2 ("Multi-Variable Stress Test" — Closed Book): Micro-lesson on combined mechanics + 7 multi-step analytical questions without the reference sheet.
-  - Level 3 ("River Crossing Boss Gauntlet" — Closed Book): Brief recap + 7 synthesis questions where at least 4 MUST be "fill_in_blank" questions (with "_____" in the prompt, "options": [], "correctIndex": 0, "placeholder": "Short answer...", and "acceptedAnswers": ["exact answer", "equivalent form"]) and 2–3 tough "scenario_mcq" questions.`
-      : `3. "levels": Exactly 5 progressive rounds. EVERY level MUST contain 7 to 8 distinct, high-signal questions (35-40 questions total across the 5 levels) following an inductive concrete-to-abstract arc:
-  - Level 1 ("Concrete Anchor & Intuition" — Open Reference): Start with a concrete small-scale numerical/real-world example (generalizing upward) + 7 baseline MCQs & True/False checks gauging intuition.
-  - Level 2 ("Generalization, Rules & Formulas" — Open Reference): Generalize from Level 1's concrete case to the formal theorem/rule/formula + 7 questions testing definitions, thresholds, and direct calculations.
-  - Level 3 ("Worked Examples & Application" — Closed Book): Step-by-step worked example in the lesson card + 8 scenario questions applying the concept from pure memory.
-  - Level 4 ("Edge Cases & Exam Traps" — Closed Book): Micro-lesson on subtle distinctions and broken assumptions + 8 tricky exam-style MCQs.
-  - Level 5 ("Full Mastery Sprint" — Closed Book): Brief recap + 8 synthesis questions where at least 5 MUST be "fill_in_blank" questions (with a clear "_____" blank in the prompt, "options": [], "correctIndex": 0, "placeholder": "Short answer...", and "acceptedAnswers": ["exact answer", "equivalent form"]) and 2–3 tough "scenario_mcq" questions.`;
+      ? `3. "levels": Exactly 3 BRIDGE/BOSS synthesis rounds (5-6 questions per level) uniting West-shore concepts into the East-shore frontier:
+  - Level 1 ("Cross-Concept Connection" — Open Reference): 3-sentence synthesis + 5 scenario questions.
+  - Level 2 ("Multi-Variable Stress Test" — Closed Book): Micro-lesson + 5 multi-step questions.
+  - Level 3 ("River Crossing Boss Gauntlet" — Closed Book): Brief recap + 6 synthesis questions where at least 3 MUST be "fill_in_blank" ("_____" in prompt, "options": [], "correctIndex": 0, "placeholder", "acceptedAnswers") and 2-3 "scenario_mcq".`
+      : `3. "levels": Exactly 5 progressive rounds (5-6 distinct questions per level; 25-30 total):
+  - Level 1 ("Concrete Anchor & Intuition" — Open Reference): Concrete small-scale example + 5 baseline MCQs & True/False checks.
+  - Level 2 ("Generalization, Rules & Formulas" — Open Reference): Generalize Level 1's example to the formal rule/formula + 5 direct questions.
+  - Level 3 ("Worked Examples & Application" — Closed Book): Step-by-step worked example + 5 scenario questions.
+  - Level 4 ("Edge Cases & Exam Traps" — Closed Book): Subtle distinctions & broken assumptions + 5 tricky MCQs.
+  - Level 5 ("Full Mastery Sprint" — Closed Book): Brief recap + 6 synthesis questions where at least 4 MUST be "fill_in_blank" ("_____" in prompt, "options": [], "correctIndex": 0, "placeholder", "acceptedAnswers") and 2 "scenario_mcq".`;
 
-    const systemPrompt = `You are designing a rigorous, inductive mastery curriculum for ONE concept tile in Sandblocks (${
+    const systemPrompt = `Design an inductive mastery curriculum for ONE concept tile in Sandblocks (${
       isBridge ? 'RIVER BRIDGE / BOSS TILE (3 Levels)' : 'STANDARD CONCEPT TILE (5 Levels)'
     }).
-
 ${getDomainPedagogy(domain)}
 
-Generate:
-1. "explainedSimply": 2-sentence ultra-clear summary of what this concept means in plain English (no jargon walls).
-2. "referenceSheet": A quick-reference cheat sheet shown during Levels 1-2 (and locked during Levels 3+):
-  - "formulas": Array of 2-4 exact formulas, equations, thresholds, or formal rule definitions.
-  - "keyFacts": Array of 3-5 essential facts, causal links, or conditions to remember.
-  - "watchOuts": Array of 2-3 classic exam traps or broken-assumption pitfalls.
+Generate valid JSON with:
+1. "explainedSimply": 2-sentence plain-English summary.
+2. "referenceSheet": { "formulas": [2-4 rules/formulas], "keyFacts": [3-4 key facts], "watchOuts": [2-3 exam traps] }.
 ${levelInstructions}
-4. "goldMastery": { "scenarioPrompt": "Feynman synthesis prompt asking the student to explain WHY the mechanism works in plain English and what breaks if a key condition fails", "rubricCriteria": ["Plain-English causal intuition", "Technical/formal accuracy", "Edge-case failure awareness"], "referenceSolution": "Complete ideal plain-English + formal solution" }.
+4. "goldMastery": { "scenarioPrompt": "Feynman synthesis prompt asking WHY the mechanism works in plain English and what breaks if a key condition fails", "rubricCriteria": ["Plain-English causal intuition", "Formal accuracy", "Edge-case awareness"], "referenceSolution": "Complete ideal plain-English + formal solution" }.
 
-Question Integrity & Math Formatting Rules:
-- Always output "explanation" BEFORE "correctIndex" and "acceptedAnswers" in every question object so you compute the exact arithmetic first and verify that options[correctIndex] or acceptedAnswers matches your explanation 100%.
-- Wrap mathematical expressions in $...$ (e.g., $\\alpha \\cdot \\beta = \\sum_{i=1}^{n} \\alpha_i \\beta_i = \\alpha^T \\beta$, $\\|\\alpha\\| = \\sqrt{\\alpha \\cdot \\alpha}$, $\\cos\\theta = \\frac{\\alpha \\cdot \\beta}{\\|\\alpha\\|\\|\\beta\\|}$). Never write raw un-delimited ASCII like _{i=1}^n or ||a||||b||.
-- Because your output is parsed as JSON, always double-escape LaTeX backslashes (e.g., "\\\\alpha", "\\\\frac{a}{b}", "\\\\sqrt{x}").
+Rules:
+- Output "explanation" BEFORE "correctIndex" and "acceptedAnswers" in every question object so arithmetic is verified first.
+- Wrap math in $...$ and double-escape LaTeX backslashes in JSON (e.g. "\\\\alpha", "\\\\frac{a}{b}").
 
-Respond with ONLY raw valid JSON (no markdown fences):
+Respond ONLY with valid JSON:
 {
   "explainedSimply": "...",
-  "referenceSheet": {
-    "formulas": ["..."],
-    "keyFacts": ["..."],
-    "watchOuts": ["..."]
-  },
+  "referenceSheet": { "formulas": ["..."], "keyFacts": ["..."], "watchOuts": ["..."] },
   "levels": [
     {
       "levelNumber": 1,
@@ -190,61 +233,27 @@ Respond with ONLY raw valid JSON (no markdown fences):
           "type": "mcq",
           "prompt": "...",
           "options": ["Option A", "Option B", "Option C", "Option D"],
-          "explanation": "Step-by-step verification",
+          "explanation": "...",
           "correctIndex": 0
         }
       ]
     }
   ],
-  "goldMastery": {
-    "scenarioPrompt": "...",
-    "rubricCriteria": ["..."],
-    "referenceSolution": "..."
-  }
+  "goldMastery": { "scenarioPrompt": "...", "rubricCriteria": ["..."], "referenceSolution": "..." }
 }`;
 
-    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: 'openai/gpt-oss-120b',
-        temperature: 0.25,
-        max_completion_tokens: 6500,
-        reasoning_effort: 'low',
-        response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: systemPrompt },
-          {
-            role: 'user',
-            content: JSON.stringify({
-              courseTitle: course?.title ?? '',
-              domain,
-              tileType: isBridge ? 'bridge' : 'standard',
-              blockTitle: block.title,
-              conceptScope: block.conceptScope,
-              connectedNeighborConcepts: adjacentConcepts,
-              referenceContext: (course?.sourceMarkdown ?? '').slice(0, 3500),
-            }),
-          },
-        ],
-      }),
-    });
-
-    if (!response.ok) {
-      const errJson = await response.json().catch(() => null);
-      const detail = errJson?.error?.message || (await response.text());
-      return NextResponse.json(
-        { error: `Groq API error (${response.status}): ${detail}` },
-        { status: 502 }
-      );
-    }
-
-    const data = await response.json();
-    const content = data.choices?.[0]?.message?.content || '';
-    const generated = parseModelJson(content) as {
+    const generated = (await callGroqWithFallback(
+      systemPrompt,
+      JSON.stringify({
+        courseTitle: course?.title ?? '',
+        domain,
+        tileType: isBridge ? 'bridge' : 'standard',
+        blockTitle: block.title,
+        conceptScope: block.conceptScope,
+        connectedNeighborConcepts: adjacentConcepts,
+        referenceContext: (course?.sourceMarkdown ?? '').slice(0, 1800),
+      })
+    )) as {
       explainedSimply?: string;
       referenceSheet?: ReferenceSheetData;
       levels?: LessonLevel[];
