@@ -15,20 +15,43 @@ function normalizeToString(value: unknown): string {
   return String(value);
 }
 
-/** Converts standard LaTeX \(...\) and \[...\] delimiters into $...$ and $$...$$,
- *  and unwraps stray \text{...} / \\text{...} left outside $...$ delimiters */
+/** Strips stray \text{...} / \\text{...} macros in prose while preserving inner $...$ math */
+function unwrapProseTextMacros(input: string): string {
+  let result = '';
+  let i = 0;
+
+  while (i < input.length) {
+    const rest = input.slice(i);
+    const match = rest.match(/^\\{1,2}text\{/);
+    if (match) {
+      let depth = 1;
+      let j = i + match[0].length;
+      while (j < input.length && depth > 0) {
+        if (input[j] === '{') depth++;
+        else if (input[j] === '}') depth--;
+        j++;
+      }
+      if (depth === 0) {
+        const inner = input.slice(i + match[0].length, j - 1);
+        result += unwrapProseTextMacros(inner);
+        i = j;
+        continue;
+      }
+    }
+    result += input[i];
+    i++;
+  }
+
+  return result;
+}
+
+/** Converts standard LaTeX \(...\) and \[...\] delimiters into $...$ and $$...$$ */
 function normalizeMathDelimiters(text: string): string {
   const withDollarDelimiters = text
     .replace(/\\\[([\s\S]+?)\\\]/g, (_, inner) => `\n$$${inner.trim()}$$\n`)
     .replace(/\\\(([\s\S]+?)\\\)/g, (_, inner) => `$${inner.trim()}$`);
 
-  return withDollarDelimiters
-    .split(/(\$\$[\s\S]+?\$\$|\$[^$]+\$)/g)
-    .map((seg) => {
-      if (seg.startsWith('$')) return seg;
-      return seg.replace(/\\{1,2}text\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}/g, '$1');
-    })
-    .join('');
+  return unwrapProseTextMacros(withDollarDelimiters);
 }
 
 /** Normalizes raw ASCII/Unicode math and over-escaped backslashes into valid LaTeX */
