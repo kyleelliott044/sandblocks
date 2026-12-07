@@ -890,9 +890,7 @@ export default function BlockStudyClient({
                     disabled={answered}
                     value={blankInput}
                     onChange={(e) => setBlankInput(e.target.value)}
-                    placeholder={
-                      activeQuestion.placeholder || 'Type your answer and press Enter...'
-                    }
+                    placeholder="Type your answer and press Enter..."
                     className={`w-full border-2 px-4 py-3.5 font-mono text-sm focus:outline-none ${
                       answered
                         ? lastAnswerCorrect
