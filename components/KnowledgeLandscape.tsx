@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import Link from 'next/link';
 import {
   Award,
   BookOpen,
@@ -10,6 +9,7 @@ import {
   ZoomOut,
   Compass,
   Trash2,
+  Infinity as InfinityIcon,
 } from 'lucide-react';
 import FormattedText from '@/components/FormattedText';
 import { deleteCourse } from '@/app/actions/deleteCourse';
@@ -22,6 +22,7 @@ export type GridBlockItem = {
   conceptScope: string;
   gridX: number;
   gridY: number;
+  currentLevel?: number;
   status: string;
   masteryScore: number;
 };
@@ -154,6 +155,11 @@ export default function KnowledgeLandscape({
 
   const isGoldStatus = (s: string) => s === 'gold' || s === 'mastered';
   const isClearedStatus = (s: string) => s === 'cleared' || s === 'small_cleared';
+
+  const canPracticeInfinite =
+    isClearedStatus(activeBlock.status) ||
+    isGoldStatus(activeBlock.status) ||
+    (activeBlock.currentLevel ?? 1) > 5;
 
   const goldCount = initialBlocks.filter((b) => isGoldStatus(b.status)).length;
   const clearedCount = initialBlocks.filter(
@@ -461,13 +467,25 @@ export default function KnowledgeLandscape({
           </div>
         </div>
 
-        <Link
-          href={`/course/${courseId}/block/${activeBlock.id}`}
-          className="mt-6 flex w-full items-center justify-center gap-2 border-2 border-red-600 bg-red-600 py-4 text-sm font-black uppercase tracking-wider text-white shadow-[4px_4px_0px_#0a0a0a] transition hover:-translate-y-0.5 hover:bg-red-700"
-        >
-          <BookOpen className="h-4 w-4" />
-          Learn Block →
-        </Link>
+        <div className="mt-6 space-y-3">
+          <a
+            href={`/course/${courseId}/block/${activeBlock.id}`}
+            className="flex w-full items-center justify-center gap-2 border-2 border-red-600 bg-red-600 py-4 text-sm font-black uppercase tracking-wider text-white shadow-[4px_4px_0px_#0a0a0a] transition hover:-translate-y-0.5 hover:bg-red-700"
+          >
+            <BookOpen className="h-4 w-4" />
+            Learn Block →
+          </a>
+
+          {canPracticeInfinite && (
+            <a
+              href={`/course/${courseId}/block/${activeBlock.id}?mode=practice`}
+              className="flex w-full items-center justify-center gap-2 border-2 border-neutral-900 bg-white py-3.5 text-sm font-black uppercase tracking-wider text-neutral-900 shadow-[4px_4px_0px_#dc2626] transition hover:-translate-y-0.5 hover:bg-neutral-100"
+            >
+              <InfinityIcon className="h-4 w-4 text-red-600" />
+              Practice
+            </a>
+          )}
+        </div>
       </div>
     </div>
   );
