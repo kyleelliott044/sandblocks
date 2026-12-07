@@ -48,4 +48,5 @@ export async function ensureTablesExist() {
   await sql`ALTER TABLE blocks ALTER COLUMN lesson_markdown SET DEFAULT '';`;
   await sql`ALTER TABLE blocks ALTER COLUMN small_hurdle SET DEFAULT '{"questions":[]}'::jsonb;`;
   await sql`ALTER TABLE blocks ALTER COLUMN large_hurdle SET DEFAULT '{"scenarioPrompt":"","rubricCriteria":[],"referenceSolution":""}'::jsonb;`;
+  await sql`ALTER TABLE blocks ADD COLUMN IF NOT EXISTS current_level INTEGER NOT NULL DEFAULT 1;`;
 }
