@@ -52,6 +52,7 @@ Rules:
 - Generate 8 fresh questions mixing "mcq" (4 options), "scenario_mcq" (4 options with realistic numbers/cases), and "true_false" (2 options: ["True", "False"]).
 - Vary the numbers, wording, edge cases, and framing so every question feels genuinely new and tests deep retention rather than memorization.
 - Do NOT repeat any question in "avoidPrompts".
+- Because your output is parsed as JSON, always double-escape LaTeX backslashes (e.g., "\\alpha", "\\frac{a}{b}", "\\sqrt{x}").
 
 Respond with ONLY raw valid JSON (no markdown fences):
 {
@@ -77,6 +78,7 @@ Respond with ONLY raw valid JSON (no markdown fences):
         temperature: 0.45,
         max_completion_tokens: 4096,
         reasoning_effort: 'low',
+        response_format: { type: 'json_object' },
         messages: [
           { role: 'system', content: systemPrompt },
           {
