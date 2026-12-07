@@ -20,10 +20,19 @@ function parseModelJson(raw: string) {
     throw new Error('Model response did not contain a valid JSON object.');
   }
   const slice = cleaned.slice(start, end + 1);
+
   try {
     return JSON.parse(slice);
   } catch {
-    return JSON.parse(slice.replace(/[\u0000-\u001F]+/g, ' '));
+    const repaired = slice
+      .replace(
+        /\\(frac|beta|bar|binom|neq|nabla|nu|rho|rightarrow|Rightarrow|theta|tau|times|to|text)/g,
+        '\\\\$1'
+      )
+      .replace(/\\([^"\\/bfnrtu])/g, '\\\\$1')
+      .replace(/[\u0000-\u001F]+/g, ' ');
+
+    return JSON.parse(repaired);
   }
 }
 
@@ -105,6 +114,7 @@ Generate:
 
 Math Formatting Rule:
 - Wrap mathematical expressions in $...$ (e.g., $\alpha \cdot \beta = \sum_{i=1}^{n} \alpha_i \beta_i = \alpha^T \beta$, $\|\alpha\| = \sqrt{\alpha \cdot \alpha}$, $\cos\theta = \frac{\alpha \cdot \beta}{\|\alpha\|\|\beta\|}$). Never write raw un-delimited ASCII like _{i=1}^n or ||a||||b||.
+- Because your output is parsed as JSON, always double-escape LaTeX backslashes (e.g., "\\alpha", "\\frac{a}{b}", "\\sqrt{x}").
 
 Respond with ONLY raw valid JSON (no markdown fences):
 {
@@ -149,6 +159,7 @@ Respond with ONLY raw valid JSON (no markdown fences):
         temperature: 0.25,
         max_completion_tokens: 14000,
         reasoning_effort: 'low',
+        response_format: { type: 'json_object' },
         messages: [
           { role: 'system', content: systemPrompt },
           {
