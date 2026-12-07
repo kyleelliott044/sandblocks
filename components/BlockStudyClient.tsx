@@ -21,6 +21,7 @@ import {
   Eye,
   EyeOff,
   Infinity as InfinityIcon,
+  Flag,
 } from 'lucide-react';
 import FormattedText from '@/components/FormattedText';
 import { advanceBlockLevel, evaluateGoldMastery } from '@/app/actions/hurdles';
@@ -42,6 +43,45 @@ export type HydratedBlockData = {
   masteryScore: number;
   lastFeedback: string | null;
 };
+
+/** Normalizes student fill-in-the-blank input & accepted answers for fair comparison */
+function normalizeBlankAnswer(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/\$/g, '')
+    .replace(/\\cdot/g, '*')
+    .replace(/·/g, '*')
+    .replace(/\\times/g, '*')
+    .replace(/×/g, '*')
+    .replace(/\\perp/g, 'perp')
+    .replace(/⊥/g, 'perp')
+    .replace(/\\alpha/g, 'alpha')
+    .replace(/α/g, 'alpha')
+    .replace(/\\beta/g, 'beta')
+    .replace(/β/g, 'beta')
+    .replace(/\\lambda/g, 'lambda')
+    .replace(/λ/g, 'lambda')
+    .replace(/\\theta/g, 'theta')
+    .replace(/θ/g, 'theta')
+    .replace(/\\sqrt\{([^}]+)\}/g, 'sqrt($1)')
+    .replace(/√\(([^)]+)\)/g, 'sqrt($1)')
+    .replace(/√([0-9a-zA-Z]+)/g, 'sqrt($1)')
+    .replace(/\\frac\{([^}]+)\}\{([^}]+)\}/g, '($1)/($2)')
+    .replace(/\s+/g, '');
+}
+
+function checkFillBlankMatch(userInput: string, q: PracticeQuestion): boolean {
+  const cleanedUser = normalizeBlankAnswer(userInput);
+  if (!cleanedUser) return false;
+
+  const candidates = [
+    ...(q.acceptedAnswers ?? []),
+    ...(q.options ?? []),
+  ].filter(Boolean);
+
+  return candidates.some((ans) => normalizeBlankAnswer(ans) === cleanedUser);
+}
 
 export default function BlockStudyClient({
   courseTitle,
@@ -71,10 +111,13 @@ export default function BlockStudyClient({
   const [questionQueue, setQuestionQueue] = useState<PracticeQuestion[]>([]);
   const [queueIdx, setQueueIdx] = useState<number>(0);
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
+  const [blankInput, setBlankInput] = useState<string>('');
   const [answered, setAnswered] = useState<boolean>(false);
+  const [lastAnswerCorrect, setLastAnswerCorrect] = useState<boolean>(false);
   const [firstTryCorrect, setFirstTryCorrect] = useState<number>(0);
   const [totalAttempts, setTotalAttempts] = useState<number>(0);
   const [savingProgress, setSavingProgress] = useState<boolean>(false);
+  const [replacingQuestion, setReplacingQuestion] = useState<boolean>(false);
 
   // Infinite Practice state
   const [infiniteQueue, setInfiniteQueue] = useState<PracticeQuestion[]>([]);
@@ -110,7 +153,7 @@ export default function BlockStudyClient({
       const res = await fetch(`/api/blocks/${targetBlockId}/practice`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ recentPrompts: existingPrompts }),
+        body: JSON.stringify({ count: 8, recentPrompts: existingPrompts }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -248,12 +291,22 @@ export default function BlockStudyClient({
   const isReferenceAllowed =
     phase !== 'gold' && phase !== 'infinite_practice' && activeLevelNum <= 2;
 
+  function isFillBlankQuestion(q?: PracticeQuestion): boolean {
+    if (!q) return false;
+    return (
+      activeLevelNum === 5 &&
+      (q.type === 'fill_in_blank' || !q.options || q.options.length === 0)
+    );
+  }
+
   function startRoundQuiz() {
     const qs = currentLevelObj?.questions ?? [];
     setQuestionQueue(qs);
     setQueueIdx(0);
     setSelectedOption(null);
+    setBlankInput('');
     setAnswered(false);
+    setLastAnswerCorrect(false);
     setFirstTryCorrect(0);
     setTotalAttempts(0);
     setShowLessonDrawer(false);
@@ -261,11 +314,22 @@ export default function BlockStudyClient({
   }
 
   function handleCheckAnswer() {
-    if (selectedOption === null || answered) return;
+    if (answered) return;
     const currentQ = questionQueue[queueIdx];
-    const isCorrect = selectedOption === currentQ.correctIndex;
+    const isBlank = isFillBlankQuestion(currentQ);
+
+    if (isBlank) {
+      if (!blankInput.trim()) return;
+    } else if (selectedOption === null) {
+      return;
+    }
+
+    const isCorrect = isBlank
+      ? checkFillBlankMatch(blankInput, currentQ)
+      : selectedOption === currentQ.correctIndex;
 
     setAnswered(true);
+    setLastAnswerCorrect(isCorrect);
     setTotalAttempts((t) => t + 1);
 
     if (isCorrect) {
@@ -279,7 +343,9 @@ export default function BlockStudyClient({
     if (queueIdx + 1 < questionQueue.length) {
       setQueueIdx((i) => i + 1);
       setSelectedOption(null);
+      setBlankInput('');
       setAnswered(false);
+      setLastAnswerCorrect(false);
       return;
     }
 
@@ -297,6 +363,58 @@ export default function BlockStudyClient({
     }
   }
 
+  /** Flag & Replace current question in Levels 1-5 without penalizing accuracy or re-queuing */
+  async function handleFlagAndReplaceLevelQuestion() {
+    const badQ = questionQueue[queueIdx];
+    if (!badQ || replacingQuestion) return;
+
+    setReplacingQuestion(true);
+    try {
+      const res = await fetch(`/api/blocks/${block.id}/practice`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          count: 1,
+          levelNumber: activeLevelNum,
+          preferredType: isFillBlankQuestion(badQ) ? 'fill_in_blank' : 'mcq',
+          flaggedPrompt: badQ.prompt,
+          recentPrompts: questionQueue.map((q) => q.prompt),
+        }),
+      });
+      const data = await res.json();
+      const replacement: PracticeQuestion | undefined = data.questions?.[0];
+
+      // Undo the attempt/miss penalty from the flawed question
+      if (answered) {
+        setTotalAttempts((t) => Math.max(0, t - 1));
+        if (lastAnswerCorrect) {
+          setFirstTryCorrect((c) => Math.max(0, c - 1));
+        }
+      }
+
+      setQuestionQueue((prev) => {
+        // Remove any re-queued duplicate of the flagged question after queueIdx
+        const cleaned = prev.filter(
+          (item, idx) => idx <= queueIdx || item.prompt !== badQ.prompt
+        );
+        if (replacement) {
+          cleaned[queueIdx] = replacement;
+          return cleaned;
+        }
+        // Fallback: drop the flagged item if replacement failed
+        cleaned.splice(queueIdx, 1);
+        return cleaned;
+      });
+
+      setSelectedOption(null);
+      setBlankInput('');
+      setAnswered(false);
+      setLastAnswerCorrect(false);
+    } finally {
+      setReplacingQuestion(false);
+    }
+  }
+
   function handleCheckInfiniteAnswer() {
     if (infiniteSelected === null || infiniteAnswered) return;
     const q = infiniteQueue[infiniteIdx];
@@ -310,6 +428,55 @@ export default function BlockStudyClient({
     } else {
       setInfiniteStreak(0);
       setInfiniteQueue((prev) => [...prev, q]);
+    }
+  }
+
+  /** Flag & Replace current question in Infinite Practice */
+  async function handleFlagAndReplaceInfiniteQuestion() {
+    const badQ = infiniteQueue[infiniteIdx];
+    if (!badQ || replacingQuestion) return;
+
+    setReplacingQuestion(true);
+    try {
+      const res = await fetch(`/api/blocks/${block.id}/practice`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          count: 1,
+          flaggedPrompt: badQ.prompt,
+          recentPrompts: seenPrompts,
+        }),
+      });
+      const data = await res.json();
+      const replacement: PracticeQuestion | undefined = data.questions?.[0];
+
+      if (infiniteAnswered) {
+        const wasRight = infiniteSelected === badQ.correctIndex;
+        setInfiniteAttempts((a) => Math.max(0, a - 1));
+        if (wasRight) {
+          setInfiniteCorrect((c) => Math.max(0, c - 1));
+        }
+      }
+
+      setInfiniteQueue((prev) => {
+        const cleaned = prev.filter(
+          (item, idx) => idx <= infiniteIdx || item.prompt !== badQ.prompt
+        );
+        if (replacement) {
+          cleaned[infiniteIdx] = replacement;
+          return cleaned;
+        }
+        cleaned.splice(infiniteIdx, 1);
+        return cleaned;
+      });
+
+      if (replacement) {
+        setSeenPrompts((prev) => [...prev, replacement.prompt]);
+      }
+      setInfiniteSelected(null);
+      setInfiniteAnswered(false);
+    } finally {
+      setReplacingQuestion(false);
     }
   }
 
@@ -340,6 +507,7 @@ export default function BlockStudyClient({
     infiniteAttempts > 0 ? Math.round((infiniteCorrect / infiniteAttempts) * 100) : 100;
   const activeQuestion = questionQueue[queueIdx];
   const activeInfiniteQuestion = infiniteQueue[infiniteIdx];
+  const currentIsFillBlank = isFillBlankQuestion(activeQuestion);
 
   return (
     <main className="min-h-screen bg-neutral-50 text-neutral-900">
@@ -515,6 +683,11 @@ export default function BlockStudyClient({
                 <div className="flex items-center justify-between text-xs font-black uppercase tracking-wider">
                   <span className="text-neutral-500">
                     Question {queueIdx + 1} of {questionQueue.length}
+                    {currentIsFillBlank && (
+                      <span className="ml-2 border border-neutral-900 bg-neutral-100 px-1.5 py-0.5 text-[10px] text-neutral-900">
+                        Fill in the Blank
+                      </span>
+                    )}
                   </span>
                   <span className="flex items-center gap-1 text-red-600">
                     <Target className="h-3.5 w-3.5" />
@@ -568,55 +741,96 @@ export default function BlockStudyClient({
                 <FormattedText content={activeQuestion.prompt} />
               </div>
 
-              <div className="space-y-2.5">
-                {activeQuestion.options.map((opt, idx) => {
-                  const isSelected = selectedOption === idx;
-                  const isCorrect = idx === activeQuestion.correctIndex;
-
-                  let btnClass =
-                    'border-neutral-300 bg-white text-neutral-900 hover:border-neutral-900';
-                  if (answered) {
-                    if (isCorrect) {
-                      btnClass = 'border-emerald-600 bg-emerald-50 text-emerald-950 font-bold';
-                    } else if (isSelected) {
-                      btnClass = 'border-red-600 bg-red-50 text-red-900';
-                    } else {
-                      btnClass = 'border-neutral-200 bg-neutral-50 text-neutral-400';
+              {/* LEVEL 5 FILL-IN-THE-BLANK INPUT vs MULTIPLE CHOICE */}
+              {currentIsFillBlank ? (
+                <div className="space-y-2">
+                  <label className="block text-[11px] font-black uppercase tracking-wider text-neutral-500">
+                    Your Answer (Exact value, vector, or expression)
+                  </label>
+                  <input
+                    type="text"
+                    disabled={answered}
+                    value={blankInput}
+                    onChange={(e) => setBlankInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !answered && blankInput.trim()) {
+                        e.preventDefault();
+                        handleCheckAnswer();
+                      }
+                    }}
+                    placeholder={
+                      activeQuestion.placeholder || 'Type your answer and press Enter...'
                     }
-                  } else if (isSelected) {
-                    btnClass = 'border-red-600 bg-red-50 text-red-800 font-bold';
-                  }
+                    className={`w-full border-2 px-4 py-3.5 font-mono text-sm focus:outline-none ${
+                      answered
+                        ? lastAnswerCorrect
+                          ? 'border-emerald-600 bg-emerald-50 font-bold text-emerald-950'
+                          : 'border-red-600 bg-red-50 font-bold text-red-950'
+                        : 'border-neutral-900 bg-white text-neutral-950 focus:border-red-600'
+                    }`}
+                  />
+                  {answered && !lastAnswerCorrect && (
+                    <div className="text-xs font-bold text-emerald-800">
+                      Accepted answer:{' '}
+                      <span className="font-mono">
+                        {activeQuestion.acceptedAnswers?.[0] ||
+                          activeQuestion.options?.[0] ||
+                          ''}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {activeQuestion.options.map((opt, idx) => {
+                    const isSelected = selectedOption === idx;
+                    const isCorrect = idx === activeQuestion.correctIndex;
 
-                  return (
-                    <button
-                      key={idx}
-                      type="button"
-                      disabled={answered}
-                      onClick={() => setSelectedOption(idx)}
-                      className={`flex w-full items-center justify-between border-2 px-4 py-3.5 text-left text-sm transition ${btnClass}`}
-                    >
-                      <FormattedText content={opt} inline />
-                      {answered && isCorrect && (
-                        <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
-                      )}
-                      {answered && isSelected && !isCorrect && (
-                        <XCircle className="h-5 w-5 shrink-0 text-red-600" />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+                    let btnClass =
+                      'border-neutral-300 bg-white text-neutral-900 hover:border-neutral-900';
+                    if (answered) {
+                      if (isCorrect) {
+                        btnClass = 'border-emerald-600 bg-emerald-50 text-emerald-950 font-bold';
+                      } else if (isSelected) {
+                        btnClass = 'border-red-600 bg-red-50 text-red-900';
+                      } else {
+                        btnClass = 'border-neutral-200 bg-neutral-50 text-neutral-400';
+                      }
+                    } else if (isSelected) {
+                      btnClass = 'border-red-600 bg-red-50 text-red-800 font-bold';
+                    }
+
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        disabled={answered}
+                        onClick={() => setSelectedOption(idx)}
+                        className={`flex w-full items-center justify-between border-2 px-4 py-3.5 text-left text-sm transition ${btnClass}`}
+                      >
+                        <FormattedText content={opt} inline />
+                        {answered && isCorrect && (
+                          <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
+                        )}
+                        {answered && isSelected && !isCorrect && (
+                          <XCircle className="h-5 w-5 shrink-0 text-red-600" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               {answered && (
                 <div
                   className={`border-2 p-4 text-xs ${
-                    selectedOption === activeQuestion.correctIndex
+                    lastAnswerCorrect
                       ? 'border-emerald-600 bg-emerald-50 text-emerald-950'
                       : 'border-red-600 bg-red-50 text-red-950'
                   }`}
                 >
                   <div className="mb-1 flex items-center gap-1.5 font-black uppercase">
-                    {selectedOption === activeQuestion.correctIndex ? (
+                    {lastAnswerCorrect ? (
                       <>
                         <CheckCircle2 className="h-4 w-4 text-emerald-600" /> Sharp!
                       </>
@@ -627,32 +841,58 @@ export default function BlockStudyClient({
                       </>
                     )}
                   </div>
-                  <p className="leading-relaxed">{activeQuestion.explanation}</p>
+                  <div className="leading-relaxed">
+                    <FormattedText content={activeQuestion.explanation} />
+                  </div>
                 </div>
               )}
 
               {!answered ? (
                 <button
                   type="button"
-                  disabled={selectedOption === null}
+                  disabled={
+                    currentIsFillBlank ? !blankInput.trim() : selectedOption === null
+                  }
                   onClick={handleCheckAnswer}
                   className="w-full border-2 border-neutral-900 bg-neutral-900 py-3.5 text-xs font-black uppercase tracking-wider text-white hover:bg-neutral-800 disabled:opacity-40"
                 >
                   Check Answer
                 </button>
               ) : (
-                <button
-                  type="button"
-                  disabled={savingProgress}
-                  onClick={handleNextQuestion}
-                  className="flex w-full items-center justify-center gap-2 border-2 border-red-600 bg-red-600 py-3.5 text-xs font-black uppercase tracking-wider text-white hover:bg-red-700"
-                >
-                  {savingProgress
-                    ? 'Saving Progress...'
-                    : queueIdx + 1 < questionQueue.length
-                    ? 'Continue →'
-                    : `Complete Level ${activeLevelNum} →`}
-                </button>
+                <div className="flex flex-col gap-2.5 sm:flex-row">
+                  <button
+                    type="button"
+                    disabled={savingProgress || replacingQuestion}
+                    onClick={handleNextQuestion}
+                    className="flex flex-1 items-center justify-center gap-2 border-2 border-red-600 bg-red-600 py-3.5 text-xs font-black uppercase tracking-wider text-white hover:bg-red-700 disabled:opacity-50"
+                  >
+                    {savingProgress
+                      ? 'Saving Progress...'
+                      : queueIdx + 1 < questionQueue.length
+                      ? 'Continue →'
+                      : `Complete Level ${activeLevelNum} →`}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={replacingQuestion || savingProgress}
+                    onClick={handleFlagAndReplaceLevelQuestion}
+                    title="Discard a flawed or hallucinated question and swap in a new one"
+                    className="inline-flex items-center justify-center gap-1.5 border-2 border-neutral-900 bg-white px-4 py-3.5 text-xs font-black uppercase tracking-wider text-neutral-800 hover:bg-neutral-100 disabled:opacity-50"
+                  >
+                    {replacingQuestion ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-red-600" />
+                        Replacing...
+                      </>
+                    ) : (
+                      <>
+                        <Flag className="h-3.5 w-3.5 text-red-600" />
+                        Flag / Replace
+                      </>
+                    )}
+                  </button>
+                </div>
               )}
             </div>
           )}
@@ -832,11 +1072,13 @@ export default function BlockStudyClient({
                             </>
                           )}
                         </div>
-                        <p className="leading-relaxed">{activeInfiniteQuestion.explanation}</p>
+                        <div className="leading-relaxed">
+                          <FormattedText content={activeInfiniteQuestion.explanation} />
+                        </div>
                       </div>
                     )}
 
-                    <div className="flex flex-wrap gap-3">
+                    <div className="flex flex-col gap-2.5 sm:flex-row">
                       {!infiniteAnswered ? (
                         <button
                           type="button"
@@ -847,20 +1089,43 @@ export default function BlockStudyClient({
                           Check Answer
                         </button>
                       ) : (
-                        <button
-                          type="button"
-                          onClick={handleNextInfiniteQuestion}
-                          className="flex flex-1 items-center justify-center gap-2 border-2 border-red-600 bg-red-600 py-3.5 text-xs font-black uppercase tracking-wider text-white hover:bg-red-700"
-                        >
-                          {infiniteIdx + 1 < infiniteQueue.length ? (
-                            'Next Question →'
-                          ) : (
-                            <>
-                              <InfinityIcon className="h-4 w-4" />
-                              Generate 8 More Questions →
-                            </>
-                          )}
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            disabled={replacingQuestion}
+                            onClick={handleNextInfiniteQuestion}
+                            className="flex flex-1 items-center justify-center gap-2 border-2 border-red-600 bg-red-600 py-3.5 text-xs font-black uppercase tracking-wider text-white hover:bg-red-700 disabled:opacity-50"
+                          >
+                            {infiniteIdx + 1 < infiniteQueue.length ? (
+                              'Next Question →'
+                            ) : (
+                              <>
+                                <InfinityIcon className="h-4 w-4" />
+                                Generate 8 More Questions →
+                              </>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={replacingQuestion}
+                            onClick={handleFlagAndReplaceInfiniteQuestion}
+                            title="Discard a flawed or hallucinated question and swap in a new one"
+                            className="inline-flex items-center justify-center gap-1.5 border-2 border-neutral-900 bg-white px-4 py-3.5 text-xs font-black uppercase tracking-wider text-neutral-800 hover:bg-neutral-100 disabled:opacity-50"
+                          >
+                            {replacingQuestion ? (
+                              <>
+                                <Loader2 className="h-3.5 w-3.5 animate-spin text-red-600" />
+                                Replacing...
+                              </>
+                            ) : (
+                              <>
+                                <Flag className="h-3.5 w-3.5 text-red-600" />
+                                Flag / Replace
+                              </>
+                            )}
+                          </button>
+                        </>
                       )}
                     </div>
                   </>
