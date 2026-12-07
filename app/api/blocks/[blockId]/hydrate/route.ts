@@ -217,6 +217,7 @@ ${levelInstructions}
 Rules:
 - Output "explanation" BEFORE "correctIndex" and "acceptedAnswers" in every question object so arithmetic is verified first.
 - Wrap math in $...$ and double-escape LaTeX backslashes in JSON (e.g. "\\\\alpha", "\\\\frac{a}{b}").
+- All 4 MCQ options MUST be distinct and mathematically inequivalent (never repeat the same option or put both "$3$" and "$\\sqrt{9}$" as separate choices). Always wrap math in options with $...$ (e.g. "$\\sqrt{9}$", not "\\sqrt{9}").
 
 Respond ONLY with valid JSON:
 {
