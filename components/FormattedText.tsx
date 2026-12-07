@@ -14,14 +14,102 @@ function normalizeToString(value: unknown): string {
   return String(value);
 }
 
+/** Converts common LaTeX macros into clean Unicode symbols before rendering sub/superscripts */
+function cleanLatexCommands(expr: string): string {
+  return expr
+    .replace(/\\sum/g, '∑')
+    .replace(/\\prod/g, '∏')
+    .replace(/\\int/g, '∫')
+    .replace(/\\sqrt\{([^}]+)\}/g, '√($1)')
+    .replace(/\\frac\{([^}]+)\}\{([^}]+)\}/g, '($1) / ($2)')
+    .replace(/\\cdot/g, '·')
+    .replace(/\\times/g, '×')
+    .replace(/\\perp/g, '⊥')
+    .replace(/\\iff/g, '⇔')
+    .replace(/\\implies/g, '⇒')
+    .replace(/\\to|\\rightarrow/g, '→')
+    .replace(/\\le|\\leq/g, '≤')
+    .replace(/\\ge|\\geq/g, '≥')
+    .replace(/\\neq|\\ne/g, '≠')
+    .replace(/\\in/g, '∈')
+    .replace(/\\mathbb\{R\}/g, 'ℝ')
+    .replace(/\\mathbb\{C\}/g, 'ℂ')
+    .replace(/\\mathbb\{N\}/g, 'ℕ')
+    .replace(/\\mathbb\{Z\}/g, 'ℤ')
+    .replace(/\\alpha/g, 'α')
+    .replace(/\\beta/g, 'β')
+    .replace(/\\gamma/g, 'γ')
+    .replace(/\\lambda/g, 'λ')
+    .replace(/\\mu/g, 'μ')
+    .replace(/\\theta/g, 'θ')
+    .replace(/\\sigma/g, 'σ')
+    .replace(/\\Sigma/g, '∑')
+    .replace(/\\operatorname\{([^}]+)\}/g, '$1')
+    .replace(/\\text\{([^}]+)\}/g, '$1')
+    .replace(/\\left\|/g, '‖')
+    .replace(/\\right\|/g, '‖')
+    .replace(/\|\|/g, '‖')
+    .replace(/<=>/g, '⇔')
+    .replace(/->/g, '→')
+    .replace(/!=/g, '≠')
+    .replace(/<=/g, '≤')
+    .replace(/>=/g, '≥');
+}
+
+/** Renders subscripts (_{...} or _x) and superscripts (^{...} or ^x) cleanly */
+function renderMathTokens(raw: string, keyPrefix: string): React.ReactNode[] {
+  const cleaned = cleanLatexCommands(raw);
+
+  // Match _{...}, _singleChar, ^{...}, or ^singleChar
+  const tokenRegex = /(_\{[^}]+\}|_[a-zA-Z0-9α-ωΑ-Ω]+|\^\{[^}]+\}|\^[a-zA-Z0-9α-ωΑ-Ω+-]+)/g;
+  const parts = cleaned.split(tokenRegex);
+
+  return parts.map((part, idx) => {
+    if (!part) return null;
+
+    if (part.startsWith('_{') && part.endsWith('}')) {
+      return (
+        <sub key={`${keyPrefix}-${idx}`} className="text-[0.75em] leading-none">
+          {part.slice(2, -1)}
+        </sub>
+      );
+    }
+    if (part.startsWith('_') && part.length > 1) {
+      return (
+        <sub key={`${keyPrefix}-${idx}`} className="text-[0.75em] leading-none">
+          {part.slice(1)}
+        </sub>
+      );
+    }
+    if (part.startsWith('^{') && part.endsWith('}')) {
+      return (
+        <sup key={`${keyPrefix}-${idx}`} className="text-[0.75em] leading-none">
+          {part.slice(2, -1)}
+        </sup>
+      );
+    }
+    if (part.startsWith('^') && part.length > 1) {
+      return (
+        <sup key={`${keyPrefix}-${idx}`} className="text-[0.75em] leading-none">
+          {part.slice(1)}
+        </sup>
+      );
+    }
+
+    return <React.Fragment key={`${keyPrefix}-${idx}`}>{part}</React.Fragment>;
+  });
+}
+
 function parseInline(text: string): React.ReactNode[] {
   const safeText = normalizeToString(text);
-  const parts = safeText.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  // Split by **bold**, `code`, or $inline math$
+  const parts = safeText.split(/(\*\*[^*]+\*\*|`[^`]+`|\$[^$]+\$)/g);
+
   return parts.map((part, idx) => {
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return (
         <strong key={idx} className="font-extrabold text-neutral-950">
-          {part.slice(2, -2)}
+          {renderMathTokens(part.slice(2, -2), `b-${idx}`)}
         </strong>
       );
     }
@@ -35,13 +123,38 @@ function parseInline(text: string): React.ReactNode[] {
         </code>
       );
     }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
+    if (part.startsWith('$') && part.endsWith('$') && part.length > 2) {
+      return (
+        <span
+          key={idx}
+          className="font-serif text-[1.03em] tracking-normal text-neutral-950"
+        >
+          {renderMathTokens(part.slice(1, -1), `m-${idx}`)}
+        </span>
+      );
+    }
+
+    return (
+      <React.Fragment key={idx}>
+        {renderMathTokens(part, `t-${idx}`)}
+      </React.Fragment>
+    );
   });
 }
 
-export default function FormattedText({ content }: { content: unknown }) {
+export default function FormattedText({
+  content,
+  inline = false,
+}: {
+  content: unknown;
+  inline?: boolean;
+}) {
   const safeContent = normalizeToString(content);
   if (!safeContent) return null;
+
+  if (inline) {
+    return <span>{parseInline(safeContent)}</span>;
+  }
 
   const lines = safeContent.split('\n');
 
@@ -50,6 +163,17 @@ export default function FormattedText({ content }: { content: unknown }) {
       {lines.map((rawLine, i) => {
         const line = rawLine.trim();
         if (!line) return null;
+
+        if (line.startsWith('$$') && line.endsWith('$$') && line.length > 4) {
+          return (
+            <div
+              key={i}
+              className="my-2 overflow-x-auto border-l-2 border-red-600 bg-neutral-50 px-4 py-2.5 font-serif text-base text-neutral-950"
+            >
+              {renderMathTokens(line.slice(2, -2), `disp-${i}`)}
+            </div>
+          );
+        }
 
         if (line.startsWith('### ')) {
           return (
