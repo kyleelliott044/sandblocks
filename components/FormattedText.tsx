@@ -15,11 +15,20 @@ function normalizeToString(value: unknown): string {
   return String(value);
 }
 
-/** Converts standard LaTeX \(...\) and \[...\] delimiters into $...$ and $$...$$ */
+/** Converts standard LaTeX \(...\) and \[...\] delimiters into $...$ and $$...$$,
+ *  and unwraps stray \text{...} / \\text{...} left outside $...$ delimiters */
 function normalizeMathDelimiters(text: string): string {
-  return text
+  const withDollarDelimiters = text
     .replace(/\\\[([\s\S]+?)\\\]/g, (_, inner) => `\n$$${inner.trim()}$$\n`)
     .replace(/\\\(([\s\S]+?)\\\)/g, (_, inner) => `$${inner.trim()}$`);
+
+  return withDollarDelimiters
+    .split(/(\$\$[\s\S]+?\$\$|\$[^$]+\$)/g)
+    .map((seg) => {
+      if (seg.startsWith('$')) return seg;
+      return seg.replace(/\\{1,2}text\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}/g, '$1');
+    })
+    .join('');
 }
 
 /** Normalizes raw ASCII/Unicode math and over-escaped backslashes into valid LaTeX */
