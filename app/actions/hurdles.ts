@@ -1,7 +1,7 @@
 'use server';
 
 import { db } from '@/db';
-import { blocks } from '@/db/schema';
+import { blocks, courses } from '@/db/schema';
 import { and, eq } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 
@@ -62,7 +62,8 @@ export async function proveBlockUnderstanding(courseId: number, blockId: number)
 export async function advanceBlockLevel(
   courseId: number,
   blockId: number,
-  completedLevel: number
+  completedLevel: number,
+  totalLevels = 5
 ) {
   const [block] = await db
     .select()
@@ -71,21 +72,23 @@ export async function advanceBlockLevel(
 
   if (!block) throw new Error('Block not found');
 
+  const isBridge = block.tileType === 'bridge' || block.gridX === 2;
+  const maxLevels = isBridge ? Math.min(3, Math.max(2, totalLevels)) : 5;
   const nextLevel = Math.max(Number(block.currentLevel ?? 1), completedLevel + 1);
-  const finishedAllFive = completedLevel >= 5;
+  const finishedAllLevels = completedLevel >= maxLevels;
 
   await db
     .update(blocks)
     .set({
       currentLevel: nextLevel,
       status:
-        finishedAllFive && block.status !== 'gold' && block.status !== 'mastered'
+        finishedAllLevels && block.status !== 'gold' && block.status !== 'mastered'
           ? 'cleared'
           : block.status,
     })
     .where(eq(blocks.id, blockId));
 
-  if (finishedAllFive) {
+  if (finishedAllLevels) {
     const neighbors = [
       { x: block.gridX + 1, y: block.gridY },
       { x: block.gridX - 1, y: block.gridY },
@@ -113,7 +116,7 @@ export async function advanceBlockLevel(
 
   revalidatePath(`/course/${courseId}`);
   revalidatePath(`/course/${courseId}/block/${blockId}`);
-  return { nextLevel, unlockedNeighbors: finishedAllFive };
+  return { nextLevel, unlockedNeighbors: finishedAllLevels, maxLevels };
 }
 
 export async function evaluateGoldMastery(
@@ -128,17 +131,29 @@ export async function evaluateGoldMastery(
 
   if (!block) throw new Error('Block not found');
 
-  const systemPrompt = `You are a strict mastery examiner for Sandblocks. Your job is to verify that the student has ZERO knowledge gaps on this narrow concept before awarding a Gold Mastery tile.
+  const [course] = await db
+    .select()
+    .from(courses)
+    .where(eq(courses.id, courseId));
 
-Evaluate the student's response against EVERY item in the Rubric Criteria:
-- If any criterion is vague, skipped, or inaccurate, set passed = false and list the exact missing concept(s) clearly so the student can close the gap.
-- Only set passed = true when 100% of the rubric criteria are convincingly demonstrated.
+  const domain = course?.domain || 'misc';
+
+  const systemPrompt = `You are a strict Feynman mastery examiner for Sandblocks (subject domain: ${domain.toUpperCase()}). Your job is to verify that the student has ZERO knowledge gaps AND can explain the intuition clearly in plain English before awarding a Gold Mastery tile.
+
+Evaluate the student's response against:
+1. Plain-English Causal Intuition: Did they explain *why* the mechanism/theorem works in clear, intuitive English rather than merely parroting symbols or buzzwords?
+2. Formal & Technical Accuracy: Are the conditions, formulas, or mechanisms accurate for ${domain.toUpperCase()}?
+3. Rubric & Edge-Case Coverage: Does the answer satisfy EVERY item in the Rubric Criteria, including what breaks when a key assumption fails?
+
+Rules:
+- If any rubric criterion or the plain-English intuition is vague, skipped, or inaccurate, set passed = false and list the exact missing gap(s) clearly so the student can close them.
+- Only set passed = true when 100% of the rubric criteria and plain-English intuition are convincingly demonstrated.
 
 Respond with ONLY raw valid JSON (no markdown fences, no commentary):
 {
   "passed": boolean,
   "score": number,
-  "feedback": "Concise, direct critique explaining what was strong and any exact knowledge gaps remaining",
+  "feedback": "Concise, direct critique explaining what was strong and any exact intuition or technical gaps remaining",
   "missingGaps": ["string"]
 }`;
 
@@ -153,11 +168,14 @@ Respond with ONLY raw valid JSON (no markdown fences, no commentary):
       temperature: 0.1,
       max_completion_tokens: 4096,
       reasoning_effort: 'low',
+      response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: systemPrompt },
         {
           role: 'user',
           content: JSON.stringify({
+            domain,
+            tileType: block.tileType,
             conceptTitle: block.title,
             scenarioPrompt: block.largeHurdle.scenarioPrompt,
             rubricCriteria: block.largeHurdle.rubricCriteria,
