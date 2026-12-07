@@ -58,6 +58,7 @@ export default function BlockStudyClient({
     Math.min(5, Math.max(1, initialBlock.currentLevel ?? 1))
   );
   const [phase, setPhase] = useState<'lesson' | 'quiz' | 'round_complete' | 'gold'>('lesson');
+  const [showLessonDrawer, setShowLessonDrawer] = useState<boolean>(false);
 
   const [questionQueue, setQuestionQueue] = useState<PracticeQuestion[]>([]);
   const [queueIdx, setQueueIdx] = useState<number>(0);
@@ -183,6 +184,7 @@ export default function BlockStudyClient({
     setAnswered(false);
     setFirstTryCorrect(0);
     setTotalAttempts(0);
+    setShowLessonDrawer(false);
     setPhase('quiz');
   }
 
@@ -265,6 +267,7 @@ export default function BlockStudyClient({
                   disabled={!unlocked}
                   onClick={() => {
                     setActiveLevelNum(lvl);
+                    setShowLessonDrawer(false);
                     setPhase('lesson');
                   }}
                   className={`flex h-8 w-8 items-center justify-center border-2 text-xs font-black transition ${
@@ -384,6 +387,37 @@ export default function BlockStudyClient({
                   />
                 </div>
               </div>
+
+              {/* Collapsible Level Lesson / Worked Example Reference */}
+              {currentLevelObj?.biteSizedLesson && (
+                <div className="border border-neutral-300 bg-neutral-50">
+                  <button
+                    type="button"
+                    onClick={() => setShowLessonDrawer((prev) => !prev)}
+                    className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs font-black uppercase tracking-wider text-neutral-700 hover:bg-neutral-100"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <Lightbulb className="h-3.5 w-3.5 text-red-600" />
+                      {showLessonDrawer
+                        ? `Hide Level ${activeLevelNum} Lesson & Example`
+                        : `View Level ${activeLevelNum} Lesson & Example`}
+                    </span>
+                    <span className="text-red-600">{showLessonDrawer ? '−' : '+'}</span>
+                  </button>
+
+                  {showLessonDrawer && (
+                    <div className="space-y-2 border-t border-neutral-200 bg-white p-4 text-xs">
+                      <FormattedText content={currentLevelObj.biteSizedLesson} />
+                      {currentLevelObj.keyTakeaway && (
+                        <div className="border-l-2 border-red-600 pl-3 font-bold text-neutral-800">
+                          <span className="uppercase text-red-600">Key Takeaway: </span>
+                          {currentLevelObj.keyTakeaway}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="text-base font-extrabold text-neutral-950">
                 <FormattedText content={activeQuestion.prompt} />
@@ -511,6 +545,7 @@ export default function BlockStudyClient({
                     type="button"
                     onClick={() => {
                       setActiveLevelNum((n) => n + 1);
+                      setShowLessonDrawer(false);
                       setPhase('lesson');
                     }}
                     className="border-2 border-red-600 bg-red-600 px-6 py-3.5 text-xs font-black uppercase tracking-wider text-white hover:bg-red-700"
@@ -690,22 +725,36 @@ export default function BlockStudyClient({
                 )}
               </div>
             ) : (
-              <div className="relative overflow-hidden py-8 text-center">
-                <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center border-2 border-neutral-900 bg-neutral-100 text-red-600">
-                  <Lock className="h-6 w-6" />
+              <div className="space-y-5">
+                {activeLevelNum === 3 &&
+                  phase === 'quiz' &&
+                  currentLevelObj?.biteSizedLesson && (
+                    <div className="border-2 border-neutral-900 bg-neutral-50 p-4 text-xs">
+                      <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-red-600">
+                        <Lightbulb className="h-3.5 w-3.5" />
+                        Level 3 Worked Example
+                      </div>
+                      <FormattedText content={currentLevelObj.biteSizedLesson} />
+                    </div>
+                  )}
+
+                <div className="relative overflow-hidden py-6 text-center">
+                  <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center border-2 border-neutral-900 bg-neutral-100 text-red-600">
+                    <Lock className="h-6 w-6" />
+                  </div>
+                  <h3 className="text-sm font-black uppercase tracking-tight text-neutral-900">
+                    Closed-Book Recall Mode
+                  </h3>
+                  <p className="mt-1.5 px-2 text-xs leading-relaxed text-neutral-600">
+                    The Reference Sheet is hidden during <strong>Levels 3–5</strong> and{' '}
+                    <strong>Gold Mastery</strong> so you retrieve formulas and rules from pure
+                    memory.
+                  </p>
+                  <p className="mt-3 text-[11px] font-bold text-red-600">
+                    Tip: Click Level 1 or 2 in the top bar anytime if you want to review the
+                    sheet before continuing.
+                  </p>
                 </div>
-                <h3 className="text-sm font-black uppercase tracking-tight text-neutral-900">
-                  Closed-Book Recall Mode
-                </h3>
-                <p className="mt-1.5 px-2 text-xs leading-relaxed text-neutral-600">
-                  The Reference Sheet is hidden during <strong>Levels 3–5</strong> and{' '}
-                  <strong>Gold Mastery</strong> so you retrieve formulas and rules from pure
-                  memory.
-                </p>
-                <p className="mt-3 text-[11px] font-bold text-red-600">
-                  Tip: Click Level 1 or 2 in the top bar anytime if you want to review the
-                  sheet before continuing.
-                </p>
               </div>
             )}
           </div>
