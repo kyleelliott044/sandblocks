@@ -15,6 +15,13 @@ function normalizeToString(value: unknown): string {
   return String(value);
 }
 
+/** Converts standard LaTeX \(...\) and \[...\] delimiters into $...$ and $$...$$ */
+function normalizeMathDelimiters(text: string): string {
+  return text
+    .replace(/\\\[([\s\S]+?)\\\]/g, (_, inner) => `\n$$${inner.trim()}$$\n`)
+    .replace(/\\\(([\s\S]+?)\\\)/g, (_, inner) => `$${inner.trim()}$`);
+}
+
 /** Normalizes raw ASCII/Unicode math from legacy cached blocks into valid LaTeX */
 function toValidLatex(expr: string): string {
   return expr
@@ -71,7 +78,6 @@ function renderKatexHtml(latex: string, displayMode: boolean): string {
 function autoWrapLegacyMath(text: string): string {
   if (text.includes('$')) return text;
 
-  // 1. If the entire line is a standalone equation (no 2+ letter English words outside math funcs)
   const strippedMathFuncs = text.replace(
     /(?:cos|sin|tan|sec|csc|cot|log|ln|exp|det|tr|dim|rank|nullity|proj|span|Nul|Col|Row|diag|max|min)(?![a-zA-Z])/gi,
     ''
@@ -83,12 +89,6 @@ function autoWrapLegacyMath(text: string): string {
     return `$${text}$`;
   }
 
-  // 2. Explicitly wrap known multi-token math constructs inside prose sentences first:
-  //    - proj_α β or proj_{v} u
-  //    - (numerator)/(denominator) e.g. (α · β)/(||α||||β||)
-  //    - (numerator / denominator) e.g. (α·β / α·α)
-  //    - ||v|| or ||v||^2
-  //    - √(...)
   let out = text
     .replace(
       /(proj_(?:\{[^}]+\}|[a-zA-Zα-ωΑ-Ω0-9]+)(?:\s*[a-zA-Zα-ωΑ-Ω0-9_^{}|\\]+)?)/g,
@@ -102,7 +102,6 @@ function autoWrapLegacyMath(text: string): string {
     )
     .replace(/(√\([^()]+\))/g, '$$$1$$');
 
-  // 3. Wrap remaining compact symbolic tokens outside $...$ blocks (e.g. α·β = 0, α_i, α^T)
   const segments = out.split(/(\$[^$]+\$)/g);
   out = segments
     .map((seg) => {
@@ -125,7 +124,8 @@ function autoWrapLegacyMath(text: string): string {
 }
 
 function parseInline(text: string): React.ReactNode[] {
-  const safeText = autoWrapLegacyMath(normalizeToString(text));
+  const normalized = normalizeMathDelimiters(normalizeToString(text));
+  const safeText = autoWrapLegacyMath(normalized);
   const parts = safeText.split(/(\*\*[^*]+\*\*|`[^`]+`|\$[^$]+\$)/g);
 
   return parts.map((part, idx) => {
@@ -168,7 +168,7 @@ export default function FormattedText({
   content: unknown;
   inline?: boolean;
 }) {
-  const safeContent = normalizeToString(content);
+  const safeContent = normalizeMathDelimiters(normalizeToString(content));
   if (!safeContent) return null;
 
   if (inline) {
