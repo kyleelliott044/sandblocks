@@ -22,9 +22,15 @@ function normalizeMathDelimiters(text: string): string {
     .replace(/\\\(([\s\S]+?)\\\)/g, (_, inner) => `$${inner.trim()}$`);
 }
 
-/** Normalizes raw ASCII/Unicode math from legacy cached blocks into valid LaTeX */
+/** Normalizes raw ASCII/Unicode math and over-escaped backslashes into valid LaTeX */
 function toValidLatex(expr: string): string {
-  return expr
+  // Collapse accidental double backslashes before LaTeX commands/symbols (e.g. \\mathbf -> \mathbf, \\| -> \|)
+  // while keeping genuine matrix/cases row breaks (\\ followed by space/newline/digit/minus) intact
+  const unescapedCommands = expr
+    .replace(/\\\\([a-zA-Z]+)/g, '\\$1')
+    .replace(/\\\\([|{}[\]().,;:!])/g, '\\$1');
+
+  return unescapedCommands
     .replace(/∑/g, '\\sum ')
     .replace(/∏/g, '\\prod ')
     .replace(/∫/g, '\\int ')
@@ -76,13 +82,13 @@ function renderKatexHtml(latex: string, displayMode: boolean): string {
 
 /** Deterministic pre-pass for legacy/un-delimited math in cached text */
 function autoWrapLegacyMath(text: string): string {
-  // 1. Wrap any bare LaTeX commands outside $...$ (e.g. \sqrt{9}, \frac{1}{2}, \mathbf{u})
+  // Wrap any bare LaTeX commands outside $...$ (including over-escaped \\sqrt{9}, \\mathbf{u})
   let out = text
-    .split(/(\$[^$]+\$)/g)
+    .split(/(\$\$[\s\S]+?\$\$|\$[^$]+\$)/g)
     .map((seg) => {
-      if (seg.startsWith('$') && seg.endsWith('$')) return seg;
+      if (seg.startsWith('$')) return seg;
       return seg.replace(
-        /(\\(?:sqrt|frac|dfrac|tfrac|mathbf|vec|hat|bar|tilde|overline|underline|langle|rangle|alpha|beta|gamma|delta|theta|lambda|mu|sigma|omega|pi|sum|prod|int|infty|cdot|times|pm|mp|leq|geq|neq|approx|equiv|in|notin|subset|cup|cap|mathbb|mathcal|operatorname)(?:\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\})*)/g,
+        /(\\{1,2}(?:sqrt|frac|dfrac|tfrac|mathbf|vec|hat|bar|tilde|overline|underline|langle|rangle|alpha|beta|gamma|delta|theta|lambda|mu|sigma|omega|pi|sum|prod|int|infty|cdot|times|pm|mp|leq|geq|neq|approx|equiv|in|notin|subset|cup|cap|mathbb|mathcal|operatorname)(?:\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\})*)/g,
         '$$$1$$'
       );
     })
@@ -90,7 +96,6 @@ function autoWrapLegacyMath(text: string): string {
 
   if (out.includes('$')) return out;
 
-  // 2. If entire line is a standalone equation with no prose words
   const strippedMathFuncs = out.replace(
     /(?:cos|sin|tan|sec|csc|cot|log|ln|exp|det|tr|dim|rank|nullity|proj|span|Nul|Col|Row|diag|max|min)(?![a-zA-Z])/gi,
     ''
@@ -102,7 +107,6 @@ function autoWrapLegacyMath(text: string): string {
     return `$${out}$`;
   }
 
-  // 3. Wrap known multi-token math constructs inside prose sentences
   out = out
     .replace(
       /(proj_(?:\{[^}]+\}|[a-zA-Zα-ωΑ-Ω0-9]+)(?:\s*[a-zA-Zα-ωΑ-Ω0-9_^{}|\\]+)?)/g,
@@ -140,7 +144,8 @@ function autoWrapLegacyMath(text: string): string {
 function parseInline(text: string): React.ReactNode[] {
   const normalized = normalizeMathDelimiters(normalizeToString(text));
   const safeText = autoWrapLegacyMath(normalized);
-  const parts = safeText.split(/(\*\*[^*]+\*\*|`[^`]+`|\$[^$]+\$)/g);
+  // Match $$...$$ before single $...$ so inline display math never splits on empty $
+  const parts = safeText.split(/(\*\*[^*]+\*\*|`[^`]+`|\$\$[\s\S]+?\$\$|\$[^$]+\$)/g);
 
   return parts.map((part, idx) => {
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
@@ -158,6 +163,16 @@ function parseInline(text: string): React.ReactNode[] {
         >
           {part.slice(1, -1)}
         </code>
+      );
+    }
+    if (part.startsWith('$$') && part.endsWith('$$') && part.length > 4) {
+      const html = renderKatexHtml(part.slice(2, -2), false);
+      return (
+        <span
+          key={idx}
+          className="inline-block align-baseline text-neutral-950"
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
       );
     }
     if (part.startsWith('$') && part.endsWith('$') && part.length > 2) {
