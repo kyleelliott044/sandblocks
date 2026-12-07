@@ -5,6 +5,16 @@ import { eq } from 'drizzle-orm';
 
 export const dynamic = 'force-dynamic';
 
+const MODEL_FALLBACK_CHAIN = [
+  'openai/gpt-oss-120b',
+  'openai/gpt-oss-20b',
+  'llama-3.3-70b-versatile',
+];
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function parseModelJson(raw: string) {
   const cleaned = raw.replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
   const start = cleaned.indexOf('{');
@@ -27,6 +37,62 @@ function parseModelJson(raw: string) {
 
     return JSON.parse(repaired);
   }
+}
+
+async function callGroqWithFallback(
+  systemPrompt: string,
+  userContent: string,
+  maxTokens: number
+) {
+  let lastError = 'Groq API request failed.';
+
+  for (let i = 0; i < MODEL_FALLBACK_CHAIN.length; i++) {
+    const model = MODEL_FALLBACK_CHAIN[i];
+    const isGptOss = model.startsWith('openai/gpt-oss');
+
+    const payload: Record<string, unknown> = {
+      model,
+      temperature: 0.4,
+      max_completion_tokens: maxTokens,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userContent },
+      ],
+    };
+
+    if (isGptOss) {
+      payload.reasoning_effort = 'low';
+    }
+
+    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (response.ok) {
+      const data = await response.json();
+      const content = data.choices?.[0]?.message?.content || '';
+      return parseModelJson(content);
+    }
+
+    const errJson = await response.json().catch(() => null);
+    const detail = errJson?.error?.message || (await response.text());
+    lastError = `Groq generation error (${response.status}) on ${model}: ${detail}`;
+
+    if (response.status === 429 || response.status >= 500) {
+      await sleep(500 * (i + 1));
+      continue;
+    }
+
+    throw new Error(lastError);
+  }
+
+  throw new Error(lastError);
 }
 
 export async function POST(
@@ -99,51 +165,24 @@ Respond with ONLY raw valid JSON:
   ]
 }`;
 
-    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: 'openai/gpt-oss-120b',
-        temperature: 0.4,
-        max_completion_tokens: count === 1 ? 1024 : 4096,
-        reasoning_effort: 'low',
-        response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: systemPrompt },
-          {
-            role: 'user',
-            content: JSON.stringify({
-              courseTitle: course?.title ?? '',
-              domain,
-              blockTitle: block.title,
-              conceptScope: block.conceptScope,
-              levelNumber,
-              flaggedQuestionToReplace: flaggedPrompt,
-              twinSourceQuestion: twinForPrompt,
-              twinSourceExplanation: twinExplanation,
-              lessonSummary: (block.lessonMarkdown || '').slice(0, 2000),
-              avoidPrompts: recentPrompts,
-            }),
-          },
-        ],
-      }),
+    const userPayload = JSON.stringify({
+      courseTitle: course?.title ?? '',
+      domain,
+      blockTitle: block.title,
+      conceptScope: block.conceptScope,
+      levelNumber,
+      flaggedQuestionToReplace: flaggedPrompt,
+      twinSourceQuestion: twinForPrompt,
+      twinSourceExplanation: twinExplanation,
+      lessonSummary: (block.lessonMarkdown || '').slice(0, 1500),
+      avoidPrompts: recentPrompts,
     });
 
-    if (!response.ok) {
-      const errJson = await response.json().catch(() => null);
-      const detail = errJson?.error?.message || (await response.text());
-      return NextResponse.json(
-        { error: `Groq generation error (${response.status}): ${detail}` },
-        { status: 502 }
-      );
-    }
-
-    const data = await response.json();
-    const content = data.choices?.[0]?.message?.content || '';
-    const parsed = parseModelJson(content) as { questions?: PracticeQuestion[] };
+    const parsed = (await callGroqWithFallback(
+      systemPrompt,
+      userPayload,
+      count === 1 ? 1024 : 3200
+    )) as { questions?: PracticeQuestion[] };
 
     const questions: PracticeQuestion[] = Array.isArray(parsed.questions)
       ? parsed.questions.map((q) => ({
