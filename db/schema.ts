@@ -10,10 +10,12 @@ import {
 } from 'drizzle-orm/pg-core';
 
 export type PracticeQuestion = {
-  type: 'mcq' | 'true_false' | 'scenario_mcq';
+  type: 'mcq' | 'scenario_mcq' | 'true_false' | 'fill_in_blank';
   prompt: string;
   options: string[];
   correctIndex: number;
+  acceptedAnswers?: string[];
+  placeholder?: string;
   explanation: string;
 };
 
