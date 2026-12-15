@@ -19,7 +19,6 @@ function normalizeToString(value: unknown): string {
 
 /** Protects currency amounts like $2, $10, or $1,200.50 so $ isn't parsed as a LaTeX math delimiter */
 function protectCurrencyDollars(text: string): string {
-  // Replace escaped \$ or standalone $ followed by digits/commas/decimals (e.g. $2, $1,200, $10.50)
   return text
     .replace(/\\\$(?=\d)/g, CURRENCY_TOKEN)
     .replace(/(^|[^\\$])\$(?=\d[\d,.]*(?:\s|[.,;:?!)\]"'—–-]|$))/g, `$1${CURRENCY_TOKEN}`);
@@ -73,7 +72,7 @@ function toValidLatex(expr: string): string {
   const restored = restoreCurrencyDollars(expr);
   const unescapedCommands = restored
     .replace(/\\\\([a-zA-Z]+)/g, '\\$1')
-    .replace(/\\\\([|{}[\]().,;:!])/g, '\\$1');
+    .replace(/\\\\([|{}[\]().,;:! ])/g, '\\$1');
 
   return unescapedCommands
     .replace(/∑/g, '\\sum ')
@@ -90,6 +89,7 @@ function toValidLatex(expr: string): string {
     .replace(/≠/g, '\\neq ')
     .replace(/∈/g, '\\in ')
     .replace(/ℝ/g, '\\mathbb{R}')
+    .replace(/Δ/g, '\\Delta ')
     .replace(/α/g, '\\alpha ')
     .replace(/β/g, '\\beta ')
     .replace(/γ/g, '\\gamma ')
@@ -127,14 +127,36 @@ function renderKatexHtml(latex: string, displayMode: boolean): string {
 
 /** Deterministic pre-pass for legacy/un-delimited math in cached text */
 function autoWrapLegacyMath(text: string): string {
+  // If the entire string is an un-delimited formula line (contains '=' and LaTeX commands like \frac, \times, \Delta, \ )
+  // wrap the whole equation cleanly in $...$ so left-hand labels like "Real\ GDP =" and "%\\Delta GDP =" render inside KaTeX
+  if (!text.includes('$') && !text.includes(CURRENCY_TOKEN)) {
+    const hasEquals = text.includes('=');
+    const hasLatexMacro = /\\{1,2}(?:frac|dfrac|tfrac|times|cdot|Delta|Sigma|Omega|alpha|beta|gamma|theta|lambda|mu|sigma|sqrt|sum|prod|int|le|ge|neq|approx|to|implies|iff| )/.test(
+      text
+    );
+    const sentenceEnders = (text.match(/[.!?]\s+[A-Z]/g) || []).length;
+
+    if (hasEquals && hasLatexMacro && sentenceEnders === 0 && text.length < 180) {
+      // Wrap multi-word plain labels on the LHS/RHS in \text{...} so KaTeX keeps spaces between words
+      const withTextLabels = text
+        .replace(/\\{1,2} /g, ' ')
+        .replace(/\\{1,2}Delta\b/g, '\\Delta ')
+        .replace(/\b([A-Z][a-z]+(?:\s+[A-Za-z]+)+)\b/g, '\\text{$1}');
+      return `$${withTextLabels}$`;
+    }
+  }
+
+  // Wrap any bare LaTeX commands outside $...$ (including \\Delta, \\sqrt{9}, \\mathbf{u})
   let out = text
     .split(/(\$\$[\s\S]+?\$\$|\$[^$]+\$)/g)
     .map((seg) => {
       if (seg.startsWith('$')) return seg;
-      return seg.replace(
-        /(\\{1,2}(?:sqrt|frac|dfrac|tfrac|mathbf|vec|hat|bar|tilde|overline|underline|langle|rangle|alpha|beta|gamma|delta|theta|lambda|mu|sigma|omega|pi|sum|prod|int|infty|cdot|times|pm|mp|leq|geq|neq|approx|equiv|in|notin|subset|cup|cap|mathbb|mathcal|operatorname)(?:\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\})*)/g,
-        '$$$1$$'
-      );
+      return seg
+        .replace(/\\{1,2} (?=[A-Za-z0-9])/g, ' ')
+        .replace(
+          /(\\{1,2}(?:sqrt|frac|dfrac|tfrac|mathbf|vec|hat|bar|tilde|overline|underline|langle|rangle|Delta|Sigma|Gamma|Theta|Lambda|Omega|alpha|beta|gamma|delta|theta|lambda|mu|sigma|omega|pi|sum|prod|int|infty|cdot|times|pm|mp|leq|geq|neq|approx|equiv|in|notin|subset|cup|cap|mathbb|mathcal|operatorname)(?:\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\})*)/g,
+          '$$$1$$'
+        );
     })
     .join('');
 
