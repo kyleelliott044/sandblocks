@@ -156,6 +156,7 @@ Rules:
 - Wrap math in $...$ and double-escape all LaTeX backslashes in JSON strings (e.g. "\\\\alpha", "\\\\frac{1}{2}").
 - Do NOT repeat or copy any question in "avoidPrompts".
 - All 4 MCQ options MUST be distinct and mathematically inequivalent (never repeat the same option or put both "$3$" and "$\\\\sqrt{9}$" as separate choices). Always wrap math in options with $...$ (e.g. "$\\\\sqrt{9}$", not "\\\\sqrt{9}").
+- Include a compact "pixelArt" object on every question for a 64x64 red-block pixel diagram (coordinates 0..63; color c: 1=black, 2=crimson red, 3=light rose): { "caption": "2-WORD LABEL", "primitives": [{ "op": "axes" }, { "op": "curve", "points": [[10,48],[32,26],[54,12]], "c": 2 }] } using ops "axes", "rect", "line", "circle", "dot", "bars", or "curve".
 
 Respond with ONLY raw valid JSON:
 {
@@ -167,7 +168,11 @@ Respond with ONLY raw valid JSON:
       "explanation": "Step-by-step verification",
       "correctIndex": 0,
       "acceptedAnswers": ${isFillBlank ? '["exact answer", "alternate equivalent"]' : '[]'},
-      "placeholder": ${isFillBlank ? '"Enter exact value or expression..."' : '""'}
+      "placeholder": ${isFillBlank ? '"Enter exact value or expression..."' : '""'},
+      "pixelArt": {
+        "caption": "2-WORD LABEL",
+        "primitives": [{ "op": "axes" }, { "op": "dot", "x": 32, "y": 24, "r": 2, "c": 2 }]
+      }
     }
   ]
 }`;
@@ -188,7 +193,7 @@ Respond with ONLY raw valid JSON:
     const parsed = (await callGroqWithFallback(
       systemPrompt,
       userPayload,
-      count === 1 ? 1024 : 3200
+      count === 1 ? 1200 : 3500
     )) as { questions?: PracticeQuestion[] };
 
     const questions: PracticeQuestion[] = Array.isArray(parsed.questions)
@@ -206,6 +211,10 @@ Respond with ONLY raw valid JSON:
             : [],
           placeholder: isFillBlank ? 'Enter exact value or expression...' : undefined,
           explanation: String(q.explanation || ''),
+          pixelArt:
+            q.pixelArt && Array.isArray(q.pixelArt.primitives)
+              ? q.pixelArt
+              : undefined,
         }))
       : [];
 
