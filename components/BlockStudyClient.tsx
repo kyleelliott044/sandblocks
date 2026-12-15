@@ -25,7 +25,12 @@ import {
   Shield,
 } from 'lucide-react';
 import FormattedText from '@/components/FormattedText';
-import { advanceBlockLevel, evaluateGoldMastery } from '@/app/actions/hurdles';
+import PixelArtCanvas from '@/components/PixelArtCanvas';
+import {
+  advanceBlockLevel,
+  evaluateGoldMastery,
+  recordBlockActivity,
+} from '@/app/actions/hurdles';
 import type {
   PracticeSetData,
   GoldMasteryData,
@@ -39,6 +44,7 @@ export type HydratedBlockData = {
   courseId: number;
   title: string;
   tileType?: BlockTileType;
+  biomeName?: string;
   gridX: number;
   gridY: number;
   currentLevel?: number;
@@ -162,6 +168,11 @@ export default function BlockStudyClient({
     missingGaps: string[];
   } | null>(null);
 
+  // Stamp activity on open so "Pick Up Where You Left Off" stays accurate
+  useEffect(() => {
+    void recordBlockActivity(initialBlock.courseId, initialBlock.id);
+  }, [initialBlock.courseId, initialBlock.id]);
+
   async function fetchInfinitePracticeBatch(
     targetBlockId: number,
     existingPrompts: string[],
@@ -271,7 +282,6 @@ export default function BlockStudyClient({
   const isGold =
     block.status === 'gold' || block.status === 'mastered' || goldResult?.passed === true;
 
-  // Bridge tiles: Level 1 open reference, Levels 2-3 closed book. Standard tiles: Levels 1-2 open, Levels 3-5 closed book.
   const openReferenceMaxLevel = isBridge ? 1 : 2;
   const isReferenceAllowed =
     phase !== 'gold' &&
@@ -324,7 +334,6 @@ export default function BlockStudyClient({
           if (twin) setSeenPrompts((prev) => [...prev, twin.prompt]);
         }
       } catch {
-        // Fallback to original question only if twin API call fails
         if (targetQueue === 'level') {
           setQuestionQueue((prev) => [...prev, missedQ]);
         } else {
@@ -426,7 +435,6 @@ export default function BlockStudyClient({
     effectiveTotalLevels,
   ]);
 
-  /** Flag & Replace current question in Levels without penalizing accuracy */
   async function handleFlagAndReplaceLevelQuestion() {
     const badQ = questionQueue[queueIdx];
     if (!badQ || replacingQuestion) return;
@@ -455,7 +463,6 @@ export default function BlockStudyClient({
       }
 
       setQuestionQueue((prev) => {
-        // Remove the bad question and any queued twin spawned from it at the tail
         const trimmed =
           answered && !lastAnswerCorrect && prev.length > queueIdx + 1
             ? prev.slice(0, -1)
@@ -500,7 +507,6 @@ export default function BlockStudyClient({
     enqueueTwinProblem,
   ]);
 
-  /** Flag & Replace current question in Infinite Practice */
   async function handleFlagAndReplaceInfiniteQuestion() {
     const badQ = infiniteQueue[infiniteIdx];
     if (!badQ || replacingQuestion) return;
@@ -568,7 +574,6 @@ export default function BlockStudyClient({
     seenPrompts,
   ]);
 
-  // Global Enter key binding for rapid sprint check / continue (no F shortcut)
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.key !== 'Enter' || e.shiftKey) return;
@@ -638,7 +643,7 @@ export default function BlockStudyClient({
       <main className="min-h-screen bg-white p-8 text-neutral-900">
         <div className="mx-auto max-w-xl border-2 border-red-600 bg-red-50 p-6">
           <h1 className="text-lg font-black text-red-700">Block Load Error</h1>
-          <p className="mt-2 font-mono text-xs break-words text-red-950">{hydrateError}</p>
+          <p className="mt-2 break-words font-mono text-xs text-red-950">{hydrateError}</p>
           <div className="mt-5 flex gap-3">
             <button
               type="button"
@@ -676,7 +681,7 @@ export default function BlockStudyClient({
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
           <Link
             href={`/course/${block.courseId}`}
-            className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-neutral-700 hover:text-red-600"
+            className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-neutral-700 transition hover:text-red-600"
           >
             <ArrowLeft className="h-4 w-4" />
             {courseTitle} Grid
@@ -699,14 +704,14 @@ export default function BlockStudyClient({
                     setActiveLevelNum(lvl);
                     setPhase('lesson');
                   }}
-                  className={`flex h-8 w-8 items-center justify-center border-2 text-xs font-black transition ${
+                  className={`flex h-8 w-8 items-center justify-center border-2 text-xs font-black transition-all duration-200 ${
                     isCurrent
                       ? 'scale-110 border-red-600 bg-red-600 text-white'
                       : completed
                       ? 'border-red-600 bg-red-100 text-red-700'
                       : unlocked
                       ? 'border-neutral-900 bg-white text-neutral-900'
-                      : 'border-neutral-300 bg-neutral-100 text-neutral-400 cursor-not-allowed'
+                      : 'cursor-not-allowed border-neutral-300 bg-neutral-100 text-neutral-400'
                   }`}
                   title={
                     lvl <= openReferenceMaxLevel
@@ -729,12 +734,12 @@ export default function BlockStudyClient({
                   fetchInfinitePracticeBatch(block.id, seenPrompts, true);
                 }
               }}
-              className={`ml-1 flex items-center gap-1 border-2 px-2.5 py-1 text-xs font-black uppercase transition ${
+              className={`ml-1 flex items-center gap-1 border-2 px-2.5 py-1 text-xs font-black uppercase transition-all duration-200 ${
                 phase === 'infinite_practice'
                   ? 'border-neutral-900 bg-neutral-900 text-white'
                   : allLevelsDone
                   ? 'border-neutral-900 bg-white text-neutral-900 hover:bg-neutral-100'
-                  : 'border-neutral-300 bg-neutral-100 text-neutral-400 cursor-not-allowed'
+                  : 'cursor-not-allowed border-neutral-300 bg-neutral-100 text-neutral-400'
               }`}
               title={`Infinite Practice (Unlocks after Level ${effectiveTotalLevels})`}
             >
@@ -750,12 +755,12 @@ export default function BlockStudyClient({
               type="button"
               disabled={!allLevelsDone}
               onClick={() => setPhase('gold')}
-              className={`flex items-center gap-1 border-2 px-2.5 py-1 text-xs font-black uppercase transition ${
+              className={`flex items-center gap-1 border-2 px-2.5 py-1 text-xs font-black uppercase transition-all duration-200 ${
                 isGold
                   ? 'border-amber-600 bg-amber-400 text-amber-950'
                   : allLevelsDone
                   ? 'border-amber-500 bg-amber-50 text-amber-900 hover:bg-amber-200'
-                  : 'border-neutral-300 bg-neutral-100 text-neutral-400 cursor-not-allowed'
+                  : 'cursor-not-allowed border-neutral-300 bg-neutral-100 text-neutral-400'
               }`}
               title={`Gold Mastery Challenge (Unlocks after Level ${effectiveTotalLevels})`}
             >
@@ -808,7 +813,7 @@ export default function BlockStudyClient({
 
           {/* PHASE A: BITE-SIZED LESSON CARD */}
           {phase === 'lesson' && currentLevelObj && (
-            <div className="space-y-6 border-2 border-neutral-900 bg-white p-6 shadow-[6px_6px_0px_#0a0a0a] sm:p-8">
+            <div className="space-y-6 border-2 border-neutral-900 bg-white p-6 shadow-[6px_6px_0px_#0a0a0a] transition-all duration-300 sm:p-8">
               {activeLevelNum === 1 && block.explainedSimply && (
                 <div className="border-2 border-red-200 bg-red-50/70 p-4">
                   <div className="mb-1 flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-red-600">
@@ -836,7 +841,7 @@ export default function BlockStudyClient({
               <button
                 type="button"
                 onClick={startRoundQuiz}
-                className="flex w-full items-center justify-center gap-2 border-2 border-red-600 bg-red-600 py-4 text-xs font-black uppercase tracking-wider text-white shadow-[4px_4px_0px_#0a0a0a] transition hover:-translate-y-0.5 hover:bg-red-700"
+                className="flex w-full items-center justify-center gap-2 border-2 border-red-600 bg-red-600 py-4 text-xs font-black uppercase tracking-wider text-white shadow-[4px_4px_0px_#0a0a0a] transition-all duration-200 hover:-translate-y-0.5 hover:bg-red-700"
               >
                 Start Level {activeLevelNum} Drill ({currentLevelObj.questions?.length ?? 0} Questions)
                 <ChevronRight className="h-4 w-4" />
@@ -844,12 +849,12 @@ export default function BlockStudyClient({
             </div>
           )}
 
-    {/* PHASE B: ACTIVE RECALL DRILL (With Lesson/Example Drawer) */}
+          {/* PHASE B: ACTIVE RECALL DRILL (With Lesson/Example Drawer + 64x64 Pixel Art) */}
           {phase === 'quiz' && activeQuestion && (
-            <div className="space-y-6 border-2 border-neutral-900 bg-white p-6 shadow-[6px_6px_0px_#0a0a0a] sm:p-8">
+            <div className="space-y-6 border-2 border-neutral-900 bg-white p-6 shadow-[6px_6px_0px_#0a0a0a] transition-all duration-300 sm:p-8">
               {currentLevelObj && (
                 <details className="border-2 border-neutral-900 bg-neutral-50">
-                  <summary className="cursor-pointer select-none px-4 py-2.5 text-xs font-black uppercase tracking-wider text-neutral-900 hover:bg-neutral-100">
+                  <summary className="cursor-pointer select-none px-4 py-2.5 text-xs font-black uppercase tracking-wider text-neutral-900 transition hover:bg-neutral-100">
                     View Level {activeLevelNum} Lesson &amp; Example
                   </summary>
                   <div className="space-y-3 border-t-2 border-neutral-200 bg-white p-4 text-xs">
@@ -899,11 +904,19 @@ export default function BlockStudyClient({
                 </div>
               </div>
 
-              <div className="text-base font-extrabold text-neutral-950">
-                <FormattedText content={activeQuestion.prompt} />
+              {/* Prompt + 64x64 Red-Block Pixel Diagram */}
+              <div className="flex flex-col items-start justify-between gap-5 sm:flex-row">
+                <div className="flex-1 text-base font-extrabold text-neutral-950">
+                  <FormattedText content={activeQuestion.prompt} />
+                </div>
+                <PixelArtCanvas
+                  spec={activeQuestion.pixelArt}
+                  seedText={`${block.title}-${activeQuestion.prompt}`}
+                  domain={courseDomain}
+                />
               </div>
 
-            {/* FINAL LEVEL FILL-IN-THE-BLANK INPUT vs MULTIPLE CHOICE */}
+              {/* FINAL LEVEL FILL-IN-THE-BLANK INPUT vs MULTIPLE CHOICE */}
               {currentIsFillBlank ? (
                 <div className="space-y-2">
                   <label className="block text-[11px] font-black uppercase tracking-wider text-neutral-500">
@@ -916,7 +929,7 @@ export default function BlockStudyClient({
                     value={blankInput}
                     onChange={(e) => setBlankInput(e.target.value)}
                     placeholder="Type your answer and press Enter..."
-                    className={`w-full border-2 px-4 py-3.5 font-mono text-sm focus:outline-none ${
+                    className={`w-full border-2 px-4 py-3.5 font-mono text-sm transition-colors duration-200 focus:outline-none ${
                       answered
                         ? lastAnswerCorrect
                           ? 'border-emerald-600 bg-emerald-50 font-bold text-emerald-950'
@@ -942,7 +955,7 @@ export default function BlockStudyClient({
                     const isCorrect = idx === activeQuestion.correctIndex;
 
                     let btnClass =
-                      'border-neutral-300 bg-white text-neutral-900 hover:border-neutral-900';
+                      'border-neutral-300 bg-white text-neutral-900 hover:border-neutral-900 hover:translate-x-0.5';
                     if (answered) {
                       if (isCorrect) {
                         btnClass = 'border-emerald-600 bg-emerald-50 text-emerald-950 font-bold';
@@ -961,7 +974,7 @@ export default function BlockStudyClient({
                         type="button"
                         disabled={answered}
                         onClick={() => setSelectedOption(idx)}
-                        className={`flex w-full items-center justify-between border-2 px-4 py-3.5 text-left text-sm transition ${btnClass}`}
+                        className={`flex w-full items-center justify-between border-2 px-4 py-3.5 text-left text-sm transition-all duration-150 ${btnClass}`}
                       >
                         <FormattedText content={opt} inline />
                         {answered && isCorrect && (
@@ -978,7 +991,7 @@ export default function BlockStudyClient({
 
               {answered && (
                 <div
-                  className={`border-2 p-4 text-xs ${
+                  className={`border-2 p-4 text-xs transition-all duration-200 ${
                     lastAnswerCorrect
                       ? 'border-emerald-600 bg-emerald-50 text-emerald-950'
                       : 'border-red-600 bg-red-50 text-red-950'
@@ -1009,7 +1022,7 @@ export default function BlockStudyClient({
                     currentIsFillBlank ? !blankInput.trim() : selectedOption === null
                   }
                   onClick={handleCheckAnswer}
-                  className="w-full border-2 border-neutral-900 bg-neutral-900 py-3.5 text-xs font-black uppercase tracking-wider text-white hover:bg-neutral-800 disabled:opacity-40"
+                  className="w-full border-2 border-neutral-900 bg-neutral-900 py-3.5 text-xs font-black uppercase tracking-wider text-white transition hover:bg-neutral-800 disabled:opacity-40"
                 >
                   Check Answer (Enter)
                 </button>
@@ -1019,7 +1032,7 @@ export default function BlockStudyClient({
                     type="button"
                     disabled={savingProgress || replacingQuestion || queuingTwin}
                     onClick={() => void handleNextQuestion()}
-                    className="flex flex-1 items-center justify-center gap-2 border-2 border-red-600 bg-red-600 py-3.5 text-xs font-black uppercase tracking-wider text-white hover:bg-red-700 disabled:opacity-50"
+                    className="flex flex-1 items-center justify-center gap-2 border-2 border-red-600 bg-red-600 py-3.5 text-xs font-black uppercase tracking-wider text-white transition hover:bg-red-700 disabled:opacity-50"
                   >
                     {queuingTwin
                       ? 'Forging Twin Problem...'
@@ -1035,7 +1048,7 @@ export default function BlockStudyClient({
                     disabled={replacingQuestion || savingProgress || queuingTwin}
                     onClick={handleFlagAndReplaceLevelQuestion}
                     title="Discard a flawed or hallucinated question and swap in a new one"
-                    className="inline-flex items-center justify-center gap-1.5 border-2 border-neutral-900 bg-white px-4 py-3.5 text-xs font-black uppercase tracking-wider text-neutral-800 hover:bg-neutral-100 disabled:opacity-50"
+                    className="inline-flex items-center justify-center gap-1.5 border-2 border-neutral-900 bg-white px-4 py-3.5 text-xs font-black uppercase tracking-wider text-neutral-800 transition hover:bg-neutral-100 disabled:opacity-50"
                   >
                     {replacingQuestion ? (
                       <>
@@ -1056,7 +1069,7 @@ export default function BlockStudyClient({
 
           {/* PHASE C: ROUND COMPLETE SUMMARY */}
           {phase === 'round_complete' && (
-            <div className="space-y-6 border-2 border-neutral-900 bg-white p-8 text-center shadow-[6px_6px_0px_#dc2626]">
+            <div className="space-y-6 border-2 border-neutral-900 bg-white p-8 text-center shadow-[6px_6px_0px_#dc2626] transition-all duration-300">
               <div className="mx-auto flex h-14 w-14 items-center justify-center border-2 border-red-600 bg-red-50 text-red-600">
                 <CheckCircle2 className="h-8 w-8" />
               </div>
@@ -1068,7 +1081,7 @@ export default function BlockStudyClient({
                 <h2 className="mt-1 text-2xl font-black">
                   {activeLevelNum >= effectiveTotalLevels
                     ? isBridge
-                      ? 'River Bridge Conquered — East Shore Unlocked!'
+                      ? 'River Bridge Conquered — New Region Unlocked!'
                       : 'Connecting Tiles & Infinite Practice Unlocked!'
                     : activeLevelNum === openReferenceMaxLevel
                     ? 'Open-Book Phase Complete — Entering Closed-Book Recall!'
@@ -1091,7 +1104,7 @@ export default function BlockStudyClient({
                       setActiveLevelNum((n) => n + 1);
                       setPhase('lesson');
                     }}
-                    className="border-2 border-red-600 bg-red-600 px-6 py-3.5 text-xs font-black uppercase tracking-wider text-white hover:bg-red-700"
+                    className="border-2 border-red-600 bg-red-600 px-6 py-3.5 text-xs font-black uppercase tracking-wider text-white transition hover:-translate-y-0.5 hover:bg-red-700"
                   >
                     Start Level {activeLevelNum + 1} →
                   </button>
@@ -1100,7 +1113,7 @@ export default function BlockStudyClient({
                     <button
                       type="button"
                       onClick={() => fetchInfinitePracticeBatch(block.id, seenPrompts, true)}
-                      className="inline-flex items-center justify-center gap-2 border-2 border-neutral-900 bg-white px-5 py-3.5 text-xs font-black uppercase tracking-wider text-neutral-900 hover:bg-neutral-100"
+                      className="inline-flex items-center justify-center gap-2 border-2 border-neutral-900 bg-white px-5 py-3.5 text-xs font-black uppercase tracking-wider text-neutral-900 transition hover:bg-neutral-100"
                     >
                       <InfinityIcon className="h-4 w-4 text-red-600" />
                       Practice
@@ -1108,14 +1121,14 @@ export default function BlockStudyClient({
                     <button
                       type="button"
                       onClick={() => setPhase('gold')}
-                      className="inline-flex items-center justify-center gap-2 border-2 border-amber-600 bg-amber-400 px-5 py-3.5 text-xs font-black uppercase tracking-wider text-amber-950 hover:bg-amber-300"
+                      className="inline-flex items-center justify-center gap-2 border-2 border-amber-600 bg-amber-400 px-5 py-3.5 text-xs font-black uppercase tracking-wider text-amber-950 transition hover:bg-amber-300"
                     >
                       <Award className="h-4 w-4" />
                       Attempt Gold Tile Mastery
                     </button>
                     <Link
                       href={`/course/${block.courseId}`}
-                      className="border-2 border-red-600 bg-red-600 px-5 py-3.5 text-xs font-black uppercase tracking-wider text-white hover:bg-red-700"
+                      className="border-2 border-red-600 bg-red-600 px-5 py-3.5 text-xs font-black uppercase tracking-wider text-white transition hover:bg-red-700"
                     >
                       Explore New Tiles →
                     </Link>
@@ -1127,7 +1140,7 @@ export default function BlockStudyClient({
 
           {/* PHASE E: INFINITE PRACTICE MODE */}
           {phase === 'infinite_practice' && (
-            <div className="space-y-6 border-2 border-neutral-900 bg-white p-6 shadow-[6px_6px_0px_#dc2626] sm:p-8">
+            <div className="space-y-6 border-2 border-neutral-900 bg-white p-6 shadow-[6px_6px_0px_#dc2626] transition-all duration-300 sm:p-8">
               {loadingMorePractice ? (
                 <div className="py-12 text-center">
                   <Loader2 className="mx-auto h-8 w-8 animate-spin text-red-600" />
@@ -1166,8 +1179,15 @@ export default function BlockStudyClient({
                       </div>
                     </div>
 
-                    <div className="text-base font-extrabold text-neutral-950">
-                      <FormattedText content={activeInfiniteQuestion.prompt} />
+                    <div className="flex flex-col items-start justify-between gap-5 sm:flex-row">
+                      <div className="flex-1 text-base font-extrabold text-neutral-950">
+                        <FormattedText content={activeInfiniteQuestion.prompt} />
+                      </div>
+                      <PixelArtCanvas
+                        spec={activeInfiniteQuestion.pixelArt}
+                        seedText={`${block.title}-${activeInfiniteQuestion.prompt}`}
+                        domain={courseDomain}
+                      />
                     </div>
 
                     <div className="space-y-2.5">
@@ -1176,7 +1196,7 @@ export default function BlockStudyClient({
                         const isCorrect = idx === activeInfiniteQuestion.correctIndex;
 
                         let btnClass =
-                          'border-neutral-300 bg-white text-neutral-900 hover:border-neutral-900';
+                          'border-neutral-300 bg-white text-neutral-900 hover:border-neutral-900 hover:translate-x-0.5';
                         if (infiniteAnswered) {
                           if (isCorrect) {
                             btnClass =
@@ -1196,7 +1216,7 @@ export default function BlockStudyClient({
                             type="button"
                             disabled={infiniteAnswered}
                             onClick={() => setInfiniteSelected(idx)}
-                            className={`flex w-full items-center justify-between border-2 px-4 py-3.5 text-left text-sm transition ${btnClass}`}
+                            className={`flex w-full items-center justify-between border-2 px-4 py-3.5 text-left text-sm transition-all duration-150 ${btnClass}`}
                           >
                             <FormattedText content={opt} inline />
                             {infiniteAnswered && isCorrect && (
@@ -1212,7 +1232,7 @@ export default function BlockStudyClient({
 
                     {infiniteAnswered && (
                       <div
-                        className={`border-2 p-4 text-xs ${
+                        className={`border-2 p-4 text-xs transition-all duration-200 ${
                           infiniteSelected === activeInfiniteQuestion.correctIndex
                             ? 'border-emerald-600 bg-emerald-50 text-emerald-950'
                             : 'border-red-600 bg-red-50 text-red-950'
@@ -1242,7 +1262,7 @@ export default function BlockStudyClient({
                           type="button"
                           disabled={infiniteSelected === null}
                           onClick={handleCheckInfiniteAnswer}
-                          className="flex-1 border-2 border-neutral-900 bg-neutral-900 py-3.5 text-xs font-black uppercase tracking-wider text-white hover:bg-neutral-800 disabled:opacity-40"
+                          className="flex-1 border-2 border-neutral-900 bg-neutral-900 py-3.5 text-xs font-black uppercase tracking-wider text-white transition hover:bg-neutral-800 disabled:opacity-40"
                         >
                           Check Answer (Enter)
                         </button>
@@ -1252,7 +1272,7 @@ export default function BlockStudyClient({
                             type="button"
                             disabled={replacingQuestion || queuingTwin}
                             onClick={handleNextInfiniteQuestion}
-                            className="flex flex-1 items-center justify-center gap-2 border-2 border-red-600 bg-red-600 py-3.5 text-xs font-black uppercase tracking-wider text-white hover:bg-red-700 disabled:opacity-50"
+                            className="flex flex-1 items-center justify-center gap-2 border-2 border-red-600 bg-red-600 py-3.5 text-xs font-black uppercase tracking-wider text-white transition hover:bg-red-700 disabled:opacity-50"
                           >
                             {queuingTwin ? (
                               'Forging Twin Problem...'
@@ -1271,7 +1291,7 @@ export default function BlockStudyClient({
                             disabled={replacingQuestion || queuingTwin}
                             onClick={handleFlagAndReplaceInfiniteQuestion}
                             title="Discard a flawed or hallucinated question and swap in a new one"
-                            className="inline-flex items-center justify-center gap-1.5 border-2 border-neutral-900 bg-white px-4 py-3.5 text-xs font-black uppercase tracking-wider text-neutral-800 hover:bg-neutral-100 disabled:opacity-50"
+                            className="inline-flex items-center justify-center gap-1.5 border-2 border-neutral-900 bg-white px-4 py-3.5 text-xs font-black uppercase tracking-wider text-neutral-800 transition hover:bg-neutral-100 disabled:opacity-50"
                           >
                             {replacingQuestion ? (
                               <>
@@ -1296,7 +1316,7 @@ export default function BlockStudyClient({
 
           {/* PHASE D: FEYNMAN GOLD MASTERY SYNTHESIS CHALLENGE */}
           {phase === 'gold' && (
-            <div className="space-y-5 border-2 border-amber-500 bg-white p-6 shadow-[6px_6px_0px_#f59e0b] sm:p-8">
+            <div className="space-y-5 border-2 border-amber-500 bg-white p-6 shadow-[6px_6px_0px_#f59e0b] transition-all duration-300 sm:p-8">
               <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-amber-800">
                 <Award className="h-5 w-5 text-amber-600" />
                 Feynman Stress-Test • Gold Tile Mastery
@@ -1322,14 +1342,14 @@ export default function BlockStudyClient({
                 value={masteryResponse}
                 onChange={(e) => setMasteryResponse(e.target.value)}
                 placeholder="Explain the intuition in plain English, show the formal mechanics, and identify what breaks at the edge cases..."
-                className="w-full border-2 border-neutral-300 bg-white p-4 text-sm focus:border-amber-600 focus:outline-none"
+                className="w-full border-2 border-neutral-300 bg-white p-4 text-sm transition focus:border-amber-600 focus:outline-none"
               />
 
               <button
                 type="button"
                 onClick={handleGoldSubmit}
                 disabled={gradingGold || masteryResponse.trim().length < 15}
-                className="inline-flex w-full items-center justify-center gap-2 border-2 border-amber-600 bg-amber-400 py-4 text-xs font-black uppercase tracking-wider text-amber-950 shadow-[3px_3px_0px_#0a0a0a] transition hover:bg-amber-300 disabled:opacity-40"
+                className="inline-flex w-full items-center justify-center gap-2 border-2 border-amber-600 bg-amber-400 py-4 text-xs font-black uppercase tracking-wider text-amber-950 shadow-[3px_3px_0px_#0a0a0a] transition hover:-translate-y-0.5 hover:bg-amber-300 disabled:opacity-40"
               >
                 <Sparkles className="h-4 w-4" />
                 {gradingGold ? 'Verifying Intuition & Zero Gaps...' : 'Claim Gold Tile'}
