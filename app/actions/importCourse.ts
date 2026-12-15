@@ -107,9 +107,14 @@ async function callGroqWithFallback(
     const detail = errJson?.error?.message || (await response.text());
     lastError = `Groq API error (${response.status}) on ${model}: ${detail}`;
 
-    // On 429 rate limit or 5xx transient failure, immediately fall back to the next model bucket
-    if (response.status === 429 || response.status >= 500) {
-      await sleep(600 * (i + 1));
+    // Fall back on 429 rate-limit, 404 model-unavailable, or 5xx transient errors
+    if (response.status === 429 || response.status === 404 || response.status >= 500) {
+      const retryAfterSec = Number(response.headers.get('retry-after'));
+      const waitMs =
+        i >= 2 && !Number.isNaN(retryAfterSec) && retryAfterSec > 0
+          ? Math.min(retryAfterSec * 1000 + 250, 15000)
+          : 600 * (i + 1);
+      await sleep(waitMs);
       continue;
     }
 
