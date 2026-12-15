@@ -1,6 +1,8 @@
 import React from 'react';
 import katex from 'katex';
 
+const CURRENCY_TOKEN = '__USD_DOLLAR__';
+
 function normalizeToString(value: unknown): string {
   if (!value) return '';
   if (typeof value === 'string') return value;
@@ -13,6 +15,18 @@ function normalizeToString(value: unknown): string {
       .join('\n');
   }
   return String(value);
+}
+
+/** Protects currency amounts like $2, $10, or $1,200.50 so $ isn't parsed as a LaTeX math delimiter */
+function protectCurrencyDollars(text: string): string {
+  // Replace escaped \$ or standalone $ followed by digits/commas/decimals (e.g. $2, $1,200, $10.50)
+  return text
+    .replace(/\\\$(?=\d)/g, CURRENCY_TOKEN)
+    .replace(/(^|[^\\$])\$(?=\d[\d,.]*(?:\s|[.,;:?!)\]"'—–-]|$))/g, `$1${CURRENCY_TOKEN}`);
+}
+
+function restoreCurrencyDollars(text: string): string {
+  return text.split(CURRENCY_TOKEN).join('$');
 }
 
 /** Strips stray \text{...} / \\text{...} macros in prose while preserving inner $...$ math */
@@ -56,9 +70,8 @@ function normalizeMathDelimiters(text: string): string {
 
 /** Normalizes raw ASCII/Unicode math and over-escaped backslashes into valid LaTeX */
 function toValidLatex(expr: string): string {
-  // Collapse accidental double backslashes before LaTeX commands/symbols (e.g. \\mathbf -> \mathbf, \\| -> \|)
-  // while keeping genuine matrix/cases row breaks (\\ followed by space/newline/digit/minus) intact
-  const unescapedCommands = expr
+  const restored = restoreCurrencyDollars(expr);
+  const unescapedCommands = restored
     .replace(/\\\\([a-zA-Z]+)/g, '\\$1')
     .replace(/\\\\([|{}[\]().,;:!])/g, '\\$1');
 
@@ -108,13 +121,12 @@ function renderKatexHtml(latex: string, displayMode: boolean): string {
       strict: false,
     });
   } catch {
-    return latex;
+    return restoreCurrencyDollars(latex);
   }
 }
 
 /** Deterministic pre-pass for legacy/un-delimited math in cached text */
 function autoWrapLegacyMath(text: string): string {
-  // Wrap any bare LaTeX commands outside $...$ (including over-escaped \\sqrt{9}, \\mathbf{u})
   let out = text
     .split(/(\$\$[\s\S]+?\$\$|\$[^$]+\$)/g)
     .map((seg) => {
@@ -128,10 +140,12 @@ function autoWrapLegacyMath(text: string): string {
 
   if (out.includes('$')) return out;
 
-  const strippedMathFuncs = out.replace(
-    /(?:cos|sin|tan|sec|csc|cot|log|ln|exp|det|tr|dim|rank|nullity|proj|span|Nul|Col|Row|diag|max|min)(?![a-zA-Z])/gi,
-    ''
-  );
+  const strippedMathFuncs = out
+    .replaceAll(CURRENCY_TOKEN, '')
+    .replace(
+      /(?:cos|sin|tan|sec|csc|cot|log|ln|exp|det|tr|dim|rank|nullity|proj|span|Nul|Col|Row|diag|max|min)(?![a-zA-Z])/gi,
+      ''
+    );
   const hasProseWords = /[a-zA-Z]{2,}/.test(strippedMathFuncs);
   const hasMathStructure = /[=<>⊥⇔→∑∏∫√·×]|\|\||_\{|\^\{|\)\s*\//.test(out);
 
@@ -159,6 +173,7 @@ function autoWrapLegacyMath(text: string): string {
       return seg.replace(
         /([a-zA-Zα-ωΑ-Ω0-9_^{}|\\]+(?:[_^·⊥⇔]\s*[a-zA-Zα-ωΑ-Ω0-9_^{}|\\]+)+|[∑∏∫][^,.;:!?]*)/g,
         (match) => {
+          if (match.includes(CURRENCY_TOKEN)) return match;
           const check = match.replace(
             /(?:cos|sin|tan|sec|csc|cot|log|ln|exp|det|tr|dim|rank|proj|span)(?![a-zA-Z])/gi,
             ''
@@ -174,16 +189,17 @@ function autoWrapLegacyMath(text: string): string {
 }
 
 function parseInline(text: string): React.ReactNode[] {
-  const normalized = normalizeMathDelimiters(normalizeToString(text));
+  const normalized = protectCurrencyDollars(
+    normalizeMathDelimiters(normalizeToString(text))
+  );
   const safeText = autoWrapLegacyMath(normalized);
-  // Match $$...$$ before single $...$ so inline display math never splits on empty $
   const parts = safeText.split(/(\*\*[^*]+\*\*|`[^`]+`|\$\$[\s\S]+?\$\$|\$[^$]+\$)/g);
 
   return parts.map((part, idx) => {
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return (
         <strong key={idx} className="font-extrabold text-neutral-950">
-          {parseInline(part.slice(2, -2))}
+          {parseInline(restoreCurrencyDollars(part.slice(2, -2)))}
         </strong>
       );
     }
@@ -193,7 +209,7 @@ function parseInline(text: string): React.ReactNode[] {
           key={idx}
           className="border border-neutral-200 bg-neutral-100 px-1.5 py-0.5 font-mono text-xs text-red-700"
         >
-          {part.slice(1, -1)}
+          {restoreCurrencyDollars(part.slice(1, -1))}
         </code>
       );
     }
@@ -218,7 +234,7 @@ function parseInline(text: string): React.ReactNode[] {
       );
     }
 
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
+    return <React.Fragment key={idx}>{restoreCurrencyDollars(part)}</React.Fragment>;
   });
 }
 
