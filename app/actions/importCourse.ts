@@ -77,7 +77,7 @@ async function callGroqWithFallback(
     const payload: Record<string, unknown> = {
       model,
       temperature: 0.25,
-      max_completion_tokens: 5500,
+      max_completion_tokens: 3800,
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: systemPrompt },
@@ -108,7 +108,13 @@ async function callGroqWithFallback(
     const detail = errJson?.error?.message || (await response.text());
     lastError = `Groq API error (${response.status}) on ${model}: ${detail}`;
 
-    if (response.status === 429 || response.status === 404 || response.status >= 500) {
+    // Fall back on 429 rate-limit, 413 payload-too-large, 404 model-unavailable, or 5xx transient errors
+    if (
+      response.status === 429 ||
+      response.status === 413 ||
+      response.status === 404 ||
+      response.status >= 500
+    ) {
       const retryAfterSec = Number(response.headers.get('retry-after'));
       const waitMs =
         i >= 2 && !Number.isNaN(retryAfterSec) && retryAfterSec > 0
@@ -159,7 +165,8 @@ Respond ONLY with valid JSON:
   ]
 }`;
 
-  const boundedMarkdown = rawMarkdown.slice(0, 12000);
+  // Keep total prompt + completion reservation around ~6,000 tokens (well under Groq's 8,000 TPM cap)
+  const boundedMarkdown = rawMarkdown.slice(0, 7500);
   return callGroqWithFallback(systemPrompt, boundedMarkdown);
 }
 
