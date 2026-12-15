@@ -65,7 +65,6 @@ const DOMAIN_LABELS: Record<CourseDomain, string> = {
   misc: 'Miscellaneous',
 };
 
-/** Normalizes student fill-in-the-blank input & accepted answers for fair comparison */
 function normalizeBlankAnswer(raw: string): string {
   return raw
     .trim()
@@ -168,7 +167,6 @@ export default function BlockStudyClient({
     missingGaps: string[];
   } | null>(null);
 
-  // Stamp activity on open so "Pick Up Where You Left Off" stays accurate
   useEffect(() => {
     void recordBlockActivity(initialBlock.courseId, initialBlock.id);
   }, [initialBlock.courseId, initialBlock.id]);
@@ -299,7 +297,7 @@ export default function BlockStudyClient({
     [activeLevelNum, effectiveTotalLevels]
   );
 
-  /** Generates a brand-new Twin Problem testing the same trap when the learner misses */
+  /** Generates a brand-new Twin Problem in the background with an 8s timeout so UI never stalls */
   const enqueueTwinProblem = useCallback(
     async (
       missedQ: PracticeQuestion,
@@ -307,10 +305,13 @@ export default function BlockStudyClient({
       isFinalFillBlank: boolean
     ) => {
       setQueuingTwin(true);
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8000);
       try {
         const res = await fetch(`/api/blocks/${block.id}/practice`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
             count: 1,
             levelNumber: targetQueue === 'level' ? activeLevelNum : null,
@@ -340,6 +341,7 @@ export default function BlockStudyClient({
           setInfiniteQueue((prev) => [...prev, missedQ]);
         }
       } finally {
+        clearTimeout(timeout);
         setQueuingTwin(false);
       }
     },
@@ -373,7 +375,7 @@ export default function BlockStudyClient({
 
     const isCorrect = isBlank
       ? checkFillBlankMatch(blankInput, currentQ)
-      : selectedOption === currentQ.correctIndex;
+      : selectedOption === Number(currentQ.correctIndex ?? 0);
 
     setAnswered(true);
     setLastAnswerCorrect(isCorrect);
@@ -395,8 +397,9 @@ export default function BlockStudyClient({
   ]);
 
   const handleNextQuestion = useCallback(async () => {
-    if (savingProgress || replacingQuestion || queuingTwin) return;
+    if (savingProgress || replacingQuestion) return;
 
+    // Allow immediate advance to Question 2+ even if a Twin Problem is still generating for the end of the round
     if (queueIdx + 1 < questionQueue.length) {
       setQueueIdx((i) => i + 1);
       setSelectedOption(null);
@@ -405,6 +408,9 @@ export default function BlockStudyClient({
       setLastAnswerCorrect(false);
       return;
     }
+
+    // Only wait at the very end of the queue if a twin problem is still being appended
+    if (queuingTwin) return;
 
     setSavingProgress(true);
     try {
@@ -488,7 +494,7 @@ export default function BlockStudyClient({
     if (infiniteSelected === null || infiniteAnswered) return;
     const q = infiniteQueue[infiniteIdx];
     if (!q) return;
-    const isCorrect = infiniteSelected === q.correctIndex;
+    const isCorrect = infiniteSelected === Number(q.correctIndex ?? 0);
 
     setInfiniteAnswered(true);
     setInfiniteAttempts((a) => a + 1);
@@ -524,7 +530,7 @@ export default function BlockStudyClient({
       });
       const data = await res.json();
       const replacement: PracticeQuestion | undefined = data.questions?.[0];
-      const wasRight = infiniteSelected === badQ.correctIndex;
+      const wasRight = infiniteSelected === Number(badQ.correctIndex ?? 0);
 
       if (infiniteAnswered) {
         setInfiniteAttempts((a) => Math.max(0, a - 1));
@@ -557,12 +563,12 @@ export default function BlockStudyClient({
   }
 
   const handleNextInfiniteQuestion = useCallback(() => {
-    if (replacingQuestion || queuingTwin) return;
+    if (replacingQuestion) return;
     if (infiniteIdx + 1 < infiniteQueue.length) {
       setInfiniteIdx((i) => i + 1);
       setInfiniteSelected(null);
       setInfiniteAnswered(false);
-    } else {
+    } else if (!queuingTwin) {
       void fetchInfinitePracticeBatch(block.id, seenPrompts, false);
     }
   }, [
@@ -673,6 +679,9 @@ export default function BlockStudyClient({
   const currentIsFillBlank = isFillBlankQuestion(activeQuestion);
 
   const levelNumbers = Array.from({ length: effectiveTotalLevels }, (_, i) => i + 1);
+  const hasMoreInQueue = queueIdx + 1 < questionQueue.length;
+  const isNextButtonDisabled =
+    savingProgress || replacingQuestion || (!hasMoreInQueue && queuingTwin);
 
   return (
     <main className="min-h-screen bg-neutral-50 text-neutral-900">
@@ -687,7 +696,6 @@ export default function BlockStudyClient({
             {courseTitle} Grid
           </Link>
 
-          {/* Progression Pills + Infinite Practice + Gold Crown */}
           <div className="flex flex-wrap items-center gap-1.5">
             {levelNumbers.map((lvl) => {
               const completed = unlockedUpTo > lvl || allLevelsDone;
@@ -849,7 +857,7 @@ export default function BlockStudyClient({
             </div>
           )}
 
-          {/* PHASE B: ACTIVE RECALL DRILL (With Lesson/Example Drawer + 64x64 Pixel Art) */}
+          {/* PHASE B: ACTIVE RECALL DRILL */}
           {phase === 'quiz' && activeQuestion && (
             <div className="space-y-6 border-2 border-neutral-900 bg-white p-6 shadow-[6px_6px_0px_#0a0a0a] transition-all duration-300 sm:p-8">
               {currentLevelObj && (
@@ -904,7 +912,6 @@ export default function BlockStudyClient({
                 </div>
               </div>
 
-              {/* Prompt + 64x64 Red-Block Pixel Diagram */}
               <div className="flex flex-col items-start justify-between gap-5 sm:flex-row">
                 <div className="flex-1 text-base font-extrabold text-neutral-950">
                   <FormattedText content={activeQuestion.prompt} />
@@ -916,7 +923,6 @@ export default function BlockStudyClient({
                 />
               </div>
 
-              {/* FINAL LEVEL FILL-IN-THE-BLANK INPUT vs MULTIPLE CHOICE */}
               {currentIsFillBlank ? (
                 <div className="space-y-2">
                   <label className="block text-[11px] font-black uppercase tracking-wider text-neutral-500">
@@ -952,7 +958,7 @@ export default function BlockStudyClient({
                 <div className="space-y-2.5">
                   {activeQuestion.options.map((opt, idx) => {
                     const isSelected = selectedOption === idx;
-                    const isCorrect = idx === activeQuestion.correctIndex;
+                    const isCorrect = idx === Number(activeQuestion.correctIndex ?? 0);
 
                     let btnClass =
                       'border-neutral-300 bg-white text-neutral-900 hover:border-neutral-900 hover:translate-x-0.5';
@@ -1030,22 +1036,22 @@ export default function BlockStudyClient({
                 <div className="flex flex-col gap-2.5 sm:flex-row">
                   <button
                     type="button"
-                    disabled={savingProgress || replacingQuestion || queuingTwin}
+                    disabled={isNextButtonDisabled}
                     onClick={() => void handleNextQuestion()}
                     className="flex flex-1 items-center justify-center gap-2 border-2 border-red-600 bg-red-600 py-3.5 text-xs font-black uppercase tracking-wider text-white transition hover:bg-red-700 disabled:opacity-50"
                   >
-                    {queuingTwin
+                    {!hasMoreInQueue && queuingTwin
                       ? 'Forging Twin Problem...'
                       : savingProgress
                       ? 'Saving Progress...'
-                      : queueIdx + 1 < questionQueue.length
+                      : hasMoreInQueue
                       ? 'Continue (Enter) →'
                       : `Complete Level ${activeLevelNum} (Enter) →`}
                   </button>
 
                   <button
                     type="button"
-                    disabled={replacingQuestion || savingProgress || queuingTwin}
+                    disabled={replacingQuestion || savingProgress}
                     onClick={handleFlagAndReplaceLevelQuestion}
                     title="Discard a flawed or hallucinated question and swap in a new one"
                     className="inline-flex items-center justify-center gap-1.5 border-2 border-neutral-900 bg-white px-4 py-3.5 text-xs font-black uppercase tracking-wider text-neutral-800 transition hover:bg-neutral-100 disabled:opacity-50"
@@ -1193,7 +1199,8 @@ export default function BlockStudyClient({
                     <div className="space-y-2.5">
                       {activeInfiniteQuestion.options.map((opt, idx) => {
                         const isSelected = infiniteSelected === idx;
-                        const isCorrect = idx === activeInfiniteQuestion.correctIndex;
+                        const isCorrect =
+                          idx === Number(activeInfiniteQuestion.correctIndex ?? 0);
 
                         let btnClass =
                           'border-neutral-300 bg-white text-neutral-900 hover:border-neutral-900 hover:translate-x-0.5';
@@ -1233,13 +1240,15 @@ export default function BlockStudyClient({
                     {infiniteAnswered && (
                       <div
                         className={`border-2 p-4 text-xs transition-all duration-200 ${
-                          infiniteSelected === activeInfiniteQuestion.correctIndex
+                          infiniteSelected ===
+                          Number(activeInfiniteQuestion.correctIndex ?? 0)
                             ? 'border-emerald-600 bg-emerald-50 text-emerald-950'
                             : 'border-red-600 bg-red-50 text-red-950'
                         }`}
                       >
                         <div className="mb-1 flex items-center gap-1.5 font-black uppercase">
-                          {infiniteSelected === activeInfiniteQuestion.correctIndex ? (
+                          {infiniteSelected ===
+                          Number(activeInfiniteQuestion.correctIndex ?? 0) ? (
                             <>
                               <CheckCircle2 className="h-4 w-4 text-emerald-600" /> Correct!
                             </>
@@ -1270,11 +1279,14 @@ export default function BlockStudyClient({
                         <>
                           <button
                             type="button"
-                            disabled={replacingQuestion || queuingTwin}
+                            disabled={
+                              replacingQuestion ||
+                              (infiniteIdx + 1 >= infiniteQueue.length && queuingTwin)
+                            }
                             onClick={handleNextInfiniteQuestion}
                             className="flex flex-1 items-center justify-center gap-2 border-2 border-red-600 bg-red-600 py-3.5 text-xs font-black uppercase tracking-wider text-white transition hover:bg-red-700 disabled:opacity-50"
                           >
-                            {queuingTwin ? (
+                            {infiniteIdx + 1 >= infiniteQueue.length && queuingTwin ? (
                               'Forging Twin Problem...'
                             ) : infiniteIdx + 1 < infiniteQueue.length ? (
                               'Next Question (Enter) →'
@@ -1288,7 +1300,7 @@ export default function BlockStudyClient({
 
                           <button
                             type="button"
-                            disabled={replacingQuestion || queuingTwin}
+                            disabled={replacingQuestion}
                             onClick={handleFlagAndReplaceInfiniteQuestion}
                             title="Discard a flawed or hallucinated question and swap in a new one"
                             className="inline-flex items-center justify-center gap-1.5 border-2 border-neutral-900 bg-white px-4 py-3.5 text-xs font-black uppercase tracking-wider text-neutral-800 transition hover:bg-neutral-100 disabled:opacity-50"
