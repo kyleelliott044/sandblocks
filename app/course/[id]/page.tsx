@@ -41,7 +41,8 @@ export default async function CoursePage({
     slug: b.slug,
     title: b.title,
     conceptScope: b.conceptScope || b.title,
-    tileType: (b.tileType as 'standard' | 'bridge') || 'standard',
+    biomeName: b.biomeName || '',
+    tileType: (b.tileType as 'standard' | 'bridge' | 'island') || 'standard',
     gridX: Number(b.gridX),
     gridY: Number(b.gridY),
     currentLevel: Number(b.currentLevel ?? 1),
@@ -50,6 +51,7 @@ export default async function CoursePage({
   }));
 
   const bridgeCount = gridBlocks.filter((b) => b.tileType === 'bridge').length;
+  const islandCount = gridBlocks.filter((b) => b.tileType === 'island').length;
   const domainLabel = DOMAIN_LABELS[course.domain] || 'Misc';
 
   return (
@@ -76,7 +78,12 @@ export default async function CoursePage({
               </span>
               {bridgeCount > 0 && (
                 <span className="border border-sky-700 bg-sky-50 px-2 py-0.5 text-xs font-bold text-sky-900">
-                  {bridgeCount} River {bridgeCount === 1 ? 'Bridge' : 'Bridges'}
+                  {bridgeCount} {bridgeCount === 1 ? 'Bridge' : 'Bridges'}
+                </span>
+              )}
+              {islandCount > 0 && (
+                <span className="border border-teal-700 bg-teal-50 px-2 py-0.5 text-xs font-bold text-teal-900">
+                  {islandCount} Island {islandCount === 1 ? 'Tile' : 'Tiles'}
                 </span>
               )}
             </div>
