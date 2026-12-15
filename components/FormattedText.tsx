@@ -72,9 +72,11 @@ function toValidLatex(expr: string): string {
   const restored = restoreCurrencyDollars(expr);
   const unescapedCommands = restored
     .replace(/\\\\([a-zA-Z]+)/g, '\\$1')
-    .replace(/\\\\([|{}[\]().,;:! ])/g, '\\$1');
+    .replace(/\\\\([|{}[\]().,;:!% ])/g, '\\$1');
 
   return unescapedCommands
+    // Escape bare % signs so KaTeX doesn't treat the rest of the formula as a LaTeX comment
+    .replace(/(^|[^\\])%/g, '$1\\%')
     .replace(/∑/g, '\\sum ')
     .replace(/∏/g, '\\prod ')
     .replace(/∫/g, '\\int ')
@@ -127,8 +129,6 @@ function renderKatexHtml(latex: string, displayMode: boolean): string {
 
 /** Deterministic pre-pass for legacy/un-delimited math in cached text */
 function autoWrapLegacyMath(text: string): string {
-  // If the entire string is an un-delimited formula line (contains '=' and LaTeX commands like \frac, \times, \Delta, \ )
-  // wrap the whole equation cleanly in $...$ so left-hand labels like "Real\ GDP =" and "%\\Delta GDP =" render inside KaTeX
   if (!text.includes('$') && !text.includes(CURRENCY_TOKEN)) {
     const hasEquals = text.includes('=');
     const hasLatexMacro = /\\{1,2}(?:frac|dfrac|tfrac|times|cdot|Delta|Sigma|Omega|alpha|beta|gamma|theta|lambda|mu|sigma|sqrt|sum|prod|int|le|ge|neq|approx|to|implies|iff| )/.test(
@@ -137,7 +137,6 @@ function autoWrapLegacyMath(text: string): string {
     const sentenceEnders = (text.match(/[.!?]\s+[A-Z]/g) || []).length;
 
     if (hasEquals && hasLatexMacro && sentenceEnders === 0 && text.length < 180) {
-      // Wrap multi-word plain labels on the LHS/RHS in \text{...} so KaTeX keeps spaces between words
       const withTextLabels = text
         .replace(/\\{1,2} /g, ' ')
         .replace(/\\{1,2}Delta\b/g, '\\Delta ')
@@ -146,7 +145,6 @@ function autoWrapLegacyMath(text: string): string {
     }
   }
 
-  // Wrap any bare LaTeX commands outside $...$ (including \\Delta, \\sqrt{9}, \\mathbf{u})
   let out = text
     .split(/(\$\$[\s\S]+?\$\$|\$[^$]+\$)/g)
     .map((seg) => {
