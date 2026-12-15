@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
@@ -133,6 +133,10 @@ export default function BlockStudyClient({
     'lesson' | 'quiz' | 'round_complete' | 'gold' | 'infinite_practice'
   >('lesson');
 
+  // Guard against Server Action revalidation or Enter key-repeat skipping the round_complete screen
+  const didRunInitialHydrationRef = useRef(false);
+  const lastPhaseTransitionRef = useRef<number>(0);
+
   // Standard level quiz state
   const [questionQueue, setQuestionQueue] = useState<PracticeQuestion[]>([]);
   const [queueIdx, setQueueIdx] = useState<number>(0);
@@ -210,7 +214,6 @@ export default function BlockStudyClient({
     }
   }
 
-  // Trigger hydration if needed OR if existing level questions are empty/incomplete (< 3 questions)
   const needsRehydrate =
     initialNeedsHydration ||
     !initialBlock.smallHurdle?.levels ||
@@ -218,7 +221,8 @@ export default function BlockStudyClient({
     (initialBlock.smallHurdle.levels[0]?.questions?.length ?? 0) < 3;
 
   useEffect(() => {
-    if (!needsRehydrate) return;
+    if (!needsRehydrate || didRunInitialHydrationRef.current) return;
+    didRunInitialHydrationRef.current = true;
     let cancelled = false;
 
     async function runHydration() {
@@ -370,6 +374,7 @@ export default function BlockStudyClient({
     setLastAnswerCorrect(false);
     setFirstTryCorrect(0);
     setTotalAttempts(0);
+    lastPhaseTransitionRef.current = Date.now();
     setPhase('quiz');
   }
 
@@ -392,6 +397,7 @@ export default function BlockStudyClient({
     setAnswered(true);
     setLastAnswerCorrect(isCorrect);
     setTotalAttempts((t) => t + 1);
+    lastPhaseTransitionRef.current = Date.now();
 
     if (isCorrect) {
       setFirstTryCorrect((c) => c + 1);
@@ -436,6 +442,7 @@ export default function BlockStudyClient({
         currentLevel: res.nextLevel,
         status: res.unlockedNeighbors && prev.status !== 'gold' ? 'cleared' : prev.status,
       }));
+      lastPhaseTransitionRef.current = Date.now();
       setPhase('round_complete');
     } catch (err: unknown) {
       setActionError(
@@ -515,6 +522,7 @@ export default function BlockStudyClient({
 
     setInfiniteAnswered(true);
     setInfiniteAttempts((a) => a + 1);
+    lastPhaseTransitionRef.current = Date.now();
     if (isCorrect) {
       setInfiniteCorrect((c) => c + 1);
       setInfiniteStreak((s) => s + 1);
@@ -599,9 +607,12 @@ export default function BlockStudyClient({
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key !== 'Enter' || e.shiftKey) return;
+      if (e.key !== 'Enter' || e.shiftKey || e.repeat) return;
       const target = e.target as HTMLElement | null;
       if (target && target.tagName === 'TEXTAREA') return;
+
+      // Ignore Enter keystrokes within 350ms of a state transition to prevent double-advancing
+      if (Date.now() - lastPhaseTransitionRef.current < 350) return;
 
       if (phase === 'quiz') {
         e.preventDefault();
@@ -935,7 +946,6 @@ export default function BlockStudyClient({
                 </div>
               </div>
 
-              {/* Prompt + 64x64 Pixel Diagram (strictly constrained inside card width) */}
               <div className="flex flex-col items-start justify-between gap-4 sm:flex-row">
                 <div className="min-w-0 flex-1 break-words text-base font-extrabold text-neutral-950">
                   <FormattedText content={activeQuestion.prompt} />
@@ -1213,7 +1223,6 @@ export default function BlockStudyClient({
                       </div>
                     </div>
 
-                    {/* Prompt + 64x64 Pixel Diagram (strictly constrained inside card width) */}
                     <div className="flex flex-col items-start justify-between gap-4 sm:flex-row">
                       <div className="min-w-0 flex-1 break-words text-base font-extrabold text-neutral-950">
                         <FormattedText content={activeInfiniteQuestion.prompt} />
