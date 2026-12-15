@@ -103,8 +103,13 @@ async function callGroqWithFallback(systemPrompt: string, userContent: string) {
     const detail = errJson?.error?.message || (await response.text());
     lastError = `Groq API error (${response.status}) on ${model}: ${detail}`;
 
-    if (response.status === 429 || response.status >= 500) {
-      await sleep(500 * (i + 1));
+    if (response.status === 429 || response.status === 404 || response.status >= 500) {
+      const retryAfterSec = Number(response.headers.get('retry-after'));
+      const waitMs =
+        i >= 2 && !Number.isNaN(retryAfterSec) && retryAfterSec > 0
+          ? Math.min(retryAfterSec * 1000 + 250, 15000)
+          : 600 * (i + 1);
+      await sleep(waitMs);
       continue;
     }
 
@@ -194,15 +199,15 @@ export async function POST(
 
     const levelInstructions = isBridge
       ? `3. "levels": Exactly 3 BRIDGE/BOSS synthesis rounds (5-6 questions per level) uniting West-shore concepts into the East-shore frontier:
-  - Level 1 ("Cross-Concept Connection" — Open Reference): 3-sentence synthesis + 5 scenario questions.
-  - Level 2 ("Multi-Variable Stress Test" — Closed Book): Micro-lesson + 5 multi-step questions.
-  - Level 3 ("River Crossing Boss Gauntlet" — Closed Book): Brief recap + 6 synthesis questions where at least 3 MUST be "fill_in_blank" ("_____" in prompt, "options": [], "correctIndex": 0, "placeholder", "acceptedAnswers") and 2-3 "scenario_mcq".`
+- Level 1 ("Cross-Concept Connection" — Open Reference): 3-sentence synthesis + 5 scenario questions.
+- Level 2 ("Multi-Variable Stress Test" — Closed Book): Micro-lesson + 5 multi-step questions.
+- Level 3 ("River Crossing Boss Gauntlet" — Closed Book): Brief recap + 6 synthesis questions where at least 3 MUST be "fill_in_blank" ("_____" in prompt, "options": [], "correctIndex": 0, "placeholder": "Enter exact value or expression...", "acceptedAnswers") and 2-3 "scenario_mcq".`
       : `3. "levels": Exactly 5 progressive rounds (5-6 distinct questions per level; 25-30 total):
-  - Level 1 ("Concrete Anchor & Intuition" — Open Reference): Concrete small-scale example + 5 baseline MCQs & True/False checks.
-  - Level 2 ("Generalization, Rules & Formulas" — Open Reference): Generalize Level 1's example to the formal rule/formula + 5 direct questions.
-  - Level 3 ("Worked Examples & Application" — Closed Book): Step-by-step worked example + 5 scenario questions.
-  - Level 4 ("Edge Cases & Exam Traps" — Closed Book): Subtle distinctions & broken assumptions + 5 tricky MCQs.
-  - Level 5 ("Full Mastery Sprint" — Closed Book): Brief recap + 6 synthesis questions where at least 4 MUST be "fill_in_blank" ("_____" in prompt, "options": [], "correctIndex": 0, "placeholder", "acceptedAnswers") and 2 "scenario_mcq".`;
+- Level 1 ("Concrete Anchor & Intuition" — Open Reference): Concrete small-scale example + 5 baseline MCQs & True/False checks.
+- Level 2 ("Generalization, Rules & Formulas" — Open Reference): Generalize Level 1's example to the formal rule/formula + 5 direct questions.
+- Level 3 ("Worked Examples & Application" — Closed Book): Step-by-step worked example + 5 scenario questions.
+- Level 4 ("Edge Cases & Exam Traps" — Closed Book): Subtle distinctions & broken assumptions + 5 tricky MCQs.
+- Level 5 ("Full Mastery Sprint" — Closed Book): Brief recap + 6 synthesis questions where at least 4 MUST be "fill_in_blank" ("_____" in prompt, "options": [], "correctIndex": 0, "placeholder": "Enter exact value or expression...", "acceptedAnswers") and 2 "scenario_mcq".`;
 
     const systemPrompt = `Design an inductive mastery curriculum for ONE concept tile in Sandblocks (${
       isBridge ? 'RIVER BRIDGE / BOSS TILE (3 Levels)' : 'STANDARD CONCEPT TILE (5 Levels)'
@@ -218,7 +223,8 @@ ${levelInstructions}
 Rules:
 - Output "explanation" BEFORE "correctIndex" and "acceptedAnswers" in every question object so arithmetic is verified first.
 - Wrap math in $...$ and double-escape LaTeX backslashes in JSON (e.g. "\\\\alpha", "\\\\frac{a}{b}").
-- All 4 MCQ options MUST be distinct and mathematically inequivalent (never repeat the same option or put both "$3$" and "$\\sqrt{9}$" as separate choices). Always wrap math in options with $...$ (e.g. "$\\sqrt{9}$", not "\\sqrt{9}").
+- For "fill_in_blank" questions, set "placeholder": "Enter exact value or expression..." — NEVER put the answer or an example of the answer in "placeholder".
+- All 4 MCQ options MUST be distinct and mathematically inequivalent (never repeat the same option or put both "$3$" and "$\\\\sqrt{9}$" as separate choices). Always wrap math in options with $...$ (e.g. "$\\\\sqrt{9}$", not "\\\\sqrt{9}").
 
 Respond ONLY with valid JSON:
 {
@@ -304,7 +310,9 @@ Respond ONLY with valid JSON:
                     acceptedAnswers: Array.isArray(q.acceptedAnswers)
                       ? q.acceptedAnswers.map(String)
                       : undefined,
-                    placeholder: q.placeholder ? String(q.placeholder) : undefined,
+                    placeholder: isFillBlank
+                      ? 'Enter exact value or expression...'
+                      : undefined,
                     explanation: String(q.explanation || ''),
                   };
                 })
