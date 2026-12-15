@@ -45,7 +45,6 @@ const CHARACTERS: { id: CharacterId; label: string }[] = [
 
 const FOCUS_ZOOM_SIZE = 124;
 
-// Subtle biome palette accents cycled deterministically by biome name
 const BIOME_PALETTES = [
   { bg: 'bg-emerald-50/80', border: 'border-emerald-300', badge: 'bg-emerald-900 text-emerald-100' },
   { bg: 'bg-amber-50/75', border: 'border-amber-300', badge: 'bg-amber-950 text-amber-100' },
@@ -63,7 +62,6 @@ function getBiomePalette(biomeName?: string) {
   return BIOME_PALETTES[hash % BIOME_PALETTES.length];
 }
 
-/** Custom Red-and-White Character Sprite rendered on the active tile */
 function BoardCharacter({ type }: { type: CharacterId }) {
   return (
     <div
@@ -156,7 +154,6 @@ export default function KnowledgeLandscape({
   const [character, setCharacter] = useState<CharacterId>('knight');
   const [deleting, setDeleting] = useState(false);
 
-  // Drag-to-pan + viewport scroll state for corner minimap
   const boardContainerRef = useRef<HTMLDivElement | null>(null);
   const boardInnerRef = useRef<HTMLDivElement | null>(null);
   const hasCenteredInitially = useRef(false);
@@ -234,7 +231,6 @@ export default function KnowledgeLandscape({
     return () => cancelAnimationFrame(frame);
   }, [activeBlock, tileSize, panToBlock]);
 
-  // Compute biome banner anchor positions for revealed regions
   const biomeBanners = useMemo(() => {
     const grouped = new Map<
       string,
@@ -317,7 +313,6 @@ export default function KnowledgeLandscape({
     }, 40);
   }
 
-  // Water channels: primary river at x = 2, plus island strait at x = 7 whenever islands exist
   const maxBlockX = Math.max(...xs);
   const hasRiver = maxBlockX >= 2;
   const hasIslandStrait =
@@ -327,9 +322,12 @@ export default function KnowledgeLandscape({
 
   const isGoldStatus = (s: string) => s === 'gold' || s === 'mastered';
   const isClearedStatus = (s: string) => s === 'cleared' || s === 'small_cleared';
+
+  // Single source of truth: a tile is a bridge iff it sits in a water column (x = 2 or x = 7)
   const isBridgeTile = (b: GridBlockItem) =>
-    b.tileType === 'bridge' || b.gridX === 2 || b.gridX === 7;
-  const isIslandTile = (b: GridBlockItem) => b.tileType === 'island' || b.gridX >= 8;
+    b.tileType === 'bridge' && (b.gridX === 2 || b.gridX === 7);
+  const isIslandTile = (b: GridBlockItem) =>
+    !isBridgeTile(b) && (b.tileType === 'island' || b.gridX >= 8);
 
   const activeIsBridge = isBridgeTile(activeBlock);
   const activeIsIsland = isIslandTile(activeBlock);
@@ -345,7 +343,6 @@ export default function KnowledgeLandscape({
     (b) => isClearedStatus(b.status) || isGoldStatus(b.status)
   ).length;
 
-  // Build organic cloud nodes for every clouded block + surrounding uncharted fog cells
   const fogNodes: {
     key: string;
     left: number;
@@ -393,29 +390,28 @@ export default function KnowledgeLandscape({
 
   return (
     <div className="grid min-h-[calc(100vh-66px)] lg:grid-cols-12">
-      {/* LEFT: Open-Exploration Fog-of-War Strategy Board with Scattered Spawns, Biomes & Islands */}
+      {/* LEFT: Open-Exploration Fog-of-War Strategy Board */}
       <div className="relative flex flex-col justify-between border-b-2 border-neutral-200 bg-neutral-100 p-5 lg:col-span-8 lg:border-b-0 lg:border-r-2">
-        {/* Legend + Avatar, Zoom & Delete Toolbar */}
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3 text-xs font-bold uppercase tracking-wider">
             <span className="flex items-center gap-1.5">
-              <span className="inline-block h-3.5 w-3.5 border-2 border-neutral-900 bg-white" />
+              <span className="inline-block h-3.5 w-3.5 rounded-sm border-2 border-neutral-900 bg-white" />
               Revealed
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="inline-block h-3.5 w-3.5 border-2 border-red-600 bg-red-100" />
+              <span className="inline-block h-3.5 w-3.5 rounded-sm border-2 border-red-600 bg-red-100" />
               Cleared ({clearedCount}/{initialBlocks.length})
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="inline-block h-3.5 w-3.5 border-2 border-sky-700 bg-neutral-900" />
+              <span className="inline-block h-3.5 w-3.5 rounded-sm border-2 border-sky-700 bg-neutral-900" />
               Bridge
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="inline-block h-3.5 w-3.5 border-2 border-teal-700 bg-teal-50" />
+              <span className="inline-block h-3.5 w-3.5 rounded-sm border-2 border-teal-700 bg-teal-50" />
               App Island
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="inline-block h-3.5 w-3.5 border-2 border-amber-600 bg-amber-400" />
+              <span className="inline-block h-3.5 w-3.5 rounded-sm border-2 border-amber-600 bg-amber-400" />
               Gold ({goldCount}/{initialBlocks.length})
             </span>
           </div>
@@ -425,13 +421,13 @@ export default function KnowledgeLandscape({
               type="button"
               onClick={() => panToBlock(activeBlock, tileSize, true)}
               title="Center Camera on Selected Tile"
-              className="flex items-center gap-1 border-2 border-neutral-900 bg-white px-2.5 py-1 text-xs font-bold text-neutral-900 transition hover:bg-neutral-100"
+              className="flex items-center gap-1 rounded-lg border-2 border-neutral-900 bg-white px-2.5 py-1 text-xs font-bold text-neutral-900 transition hover:bg-neutral-100"
             >
               <Crosshair className="h-3.5 w-3.5 text-red-600" />
               Center
             </button>
 
-            <div className="flex items-center gap-1.5 border-2 border-neutral-900 bg-white px-2.5 py-1 text-xs font-bold">
+            <div className="flex items-center gap-1.5 rounded-lg border-2 border-neutral-900 bg-white px-2.5 py-1 text-xs font-bold">
               <Compass className="h-3.5 w-3.5 text-red-600" />
               <select
                 value={character}
@@ -447,11 +443,11 @@ export default function KnowledgeLandscape({
               </select>
             </div>
 
-            <div className="flex items-center gap-1 border-2 border-neutral-900 bg-white p-0.5">
+            <div className="flex items-center gap-1 rounded-lg border-2 border-neutral-900 bg-white p-0.5">
               <button
                 type="button"
                 onClick={() => setTileSize((s) => Math.max(72, s - 14))}
-                className="p-1.5 hover:bg-neutral-100"
+                className="rounded p-1.5 hover:bg-neutral-100"
                 title="Zoom Out"
               >
                 <ZoomOut className="h-3.5 w-3.5" />
@@ -460,7 +456,7 @@ export default function KnowledgeLandscape({
               <button
                 type="button"
                 onClick={() => setTileSize((s) => Math.min(144, s + 14))}
-                className="p-1.5 hover:bg-neutral-100"
+                className="rounded p-1.5 hover:bg-neutral-100"
                 title="Zoom In"
               >
                 <ZoomIn className="h-3.5 w-3.5" />
@@ -472,7 +468,7 @@ export default function KnowledgeLandscape({
               onClick={handleDeleteCourse}
               disabled={deleting}
               title="Delete Course"
-              className="flex items-center gap-1 border-2 border-neutral-300 bg-white px-2.5 py-1 text-xs font-bold text-neutral-600 hover:border-red-600 hover:text-red-600 disabled:opacity-50"
+              className="flex items-center gap-1 rounded-lg border-2 border-neutral-300 bg-white px-2.5 py-1 text-xs font-bold text-neutral-600 hover:border-red-600 hover:text-red-600 disabled:opacity-50"
             >
               <Trash2 className="h-3.5 w-3.5" />
               {deleting ? 'Deleting...' : 'Delete'}
@@ -480,7 +476,7 @@ export default function KnowledgeLandscape({
           </div>
         </div>
 
-        {/* Scrollable & Draggable Board with Water Channels, Biomes & Cloud Canopy */}
+        {/* Scrollable & Draggable Board */}
         <div className="relative my-auto">
           <div
             ref={boardContainerRef}
@@ -489,7 +485,7 @@ export default function KnowledgeLandscape({
             onMouseUp={handleMouseUp}
             onMouseLeave={handleMouseUp}
             onScroll={updateViewportRect}
-            className="relative max-h-[75vh] cursor-grab overflow-auto border-2 border-neutral-300 bg-neutral-200/70 p-16 shadow-inner active:cursor-grabbing"
+            className="relative max-h-[75vh] cursor-grab overflow-auto rounded-2xl border-2 border-neutral-300 bg-neutral-200/70 p-16 shadow-inner active:cursor-grabbing"
           >
             <div
               ref={boardInnerRef}
@@ -598,7 +594,7 @@ export default function KnowledgeLandscape({
                       return (
                         <div
                           key={`terrain-${x},${y}`}
-                          className="aspect-square border border-neutral-300/40 bg-neutral-200/50"
+                          className="aspect-square rounded-lg border border-neutral-300/40 bg-neutral-200/50"
                         />
                       );
                     }
@@ -615,7 +611,7 @@ export default function KnowledgeLandscape({
                       return (
                         <div
                           key={block.id}
-                          className={`aspect-square ${
+                          className={`aspect-square rounded-lg ${
                             isBridge
                               ? 'border-2 border-dashed border-sky-950/60 bg-slate-800/40'
                               : isIsland
@@ -636,7 +632,7 @@ export default function KnowledgeLandscape({
                             width: `${tileSize + 14}px`,
                             marginLeft: '-7px',
                           }}
-                          className={`animate-tile-pop relative flex aspect-square flex-col justify-between border-[3px] p-2 text-left transition-all duration-300 ${
+                          className={`animate-tile-pop relative flex aspect-square flex-col justify-between rounded-xl border-[3px] p-2 text-left transition-all duration-300 ${
                             isGold
                               ? 'border-amber-500 bg-gradient-to-br from-neutral-900 via-amber-950 to-neutral-900 text-amber-200 shadow-[0_6px_0_#d97706,0_10px_18px_rgba(0,0,0,0.45)]'
                               : isCleared
@@ -646,15 +642,15 @@ export default function KnowledgeLandscape({
                         >
                           <span
                             aria-hidden="true"
-                            className="pointer-events-none absolute inset-y-1 -left-1.5 w-1 bg-amber-500/80"
+                            className="pointer-events-none absolute inset-y-1.5 -left-1.5 w-1 rounded-full bg-amber-500/80"
                           />
                           <span
                             aria-hidden="true"
-                            className="pointer-events-none absolute inset-y-1 -right-1.5 w-1 bg-amber-500/80"
+                            className="pointer-events-none absolute inset-y-1.5 -right-1.5 w-1 rounded-full bg-amber-500/80"
                           />
 
                           <div className="flex w-full items-center justify-between gap-1">
-                            <span className="inline-flex items-center gap-0.5 bg-red-600 px-1 py-0.5 text-[8px] font-black uppercase tracking-wider text-white">
+                            <span className="inline-flex items-center gap-0.5 rounded bg-red-600 px-1 py-0.5 text-[8px] font-black uppercase tracking-wider text-white">
                               <Shield className="h-2.5 w-2.5" />
                               Bridge
                             </span>
@@ -679,7 +675,7 @@ export default function KnowledgeLandscape({
                         key={block.id}
                         type="button"
                         onClick={() => handleSelectTile(block)}
-                        className={`animate-tile-pop relative flex aspect-square flex-col justify-between border-2 p-2 text-left transition-all duration-300 ${
+                        className={`animate-tile-pop relative flex aspect-square flex-col justify-between rounded-xl border-2 p-2 text-left transition-all duration-300 ${
                           isGold
                             ? 'border-amber-600 bg-gradient-to-br from-amber-300 via-amber-400 to-amber-500 text-neutral-950 shadow-[inset_0_0_0_2px_#fef3c7]'
                             : isCleared
@@ -691,7 +687,7 @@ export default function KnowledgeLandscape({
                       >
                         <div className="flex w-full items-center justify-between">
                           {isIsland ? (
-                            <span className="inline-flex items-center gap-0.5 bg-teal-800 px-1 py-0.2 text-[8px] font-black uppercase text-white">
+                            <span className="inline-flex items-center gap-0.5 rounded bg-teal-800 px-1 py-0.2 text-[8px] font-black uppercase text-white">
                               <Anchor className="h-2 w-2" /> Island
                             </span>
                           ) : (
@@ -728,14 +724,14 @@ export default function KnowledgeLandscape({
                       top: `${b.topY}px`,
                       transform: 'translate(-50%, -100%)',
                     }}
-                    className={`whitespace-nowrap border border-neutral-900 px-2 py-0.5 text-[9px] font-black uppercase tracking-wider shadow-[2px_2px_0px_#0a0a0a] ${b.palette.badge}`}
+                    className={`whitespace-nowrap rounded-full border border-neutral-900 px-2.5 py-0.5 text-[9px] font-black uppercase tracking-wider shadow-sm ${b.palette.badge}`}
                   >
                     {b.name}
                   </div>
                 ))}
               </div>
 
-              {/* LAYER 2: Continuous Organic Civilization-Style Cloud Canopy */}
+              {/* LAYER 2: Continuous Organic Cloud Canopy */}
               <div className="pointer-events-none absolute inset-0 z-20 overflow-visible">
                 {fogNodes.map((node) => (
                   <div
@@ -782,13 +778,13 @@ export default function KnowledgeLandscape({
           {/* CORNER RADAR MINIMAP */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute bottom-3 left-3 z-30 hidden border-2 border-neutral-900 bg-white/95 p-1.5 shadow-[3px_3px_0px_#0a0a0a] sm:block"
+            className="pointer-events-none absolute bottom-3 left-3 z-30 hidden rounded-xl border-2 border-neutral-900 bg-white/95 p-1.5 shadow-md sm:block"
           >
             <div className="mb-1 flex items-center justify-between text-[8px] font-black uppercase tracking-wider text-neutral-500">
               <span>Radar</span>
               <span className="text-red-600">{clearedCount}/{initialBlocks.length}</span>
             </div>
-            <div className="relative h-20 w-28 bg-neutral-200">
+            <div className="relative h-20 w-28 overflow-hidden rounded bg-neutral-200">
               {initialBlocks.map((b) => {
                 const leftPct = ((b.gridX - minX) / Math.max(1, cols)) * 100;
                 const topPct = ((b.gridY - minY) / Math.max(1, rows)) * 100;
@@ -806,11 +802,10 @@ export default function KnowledgeLandscape({
                   <span
                     key={b.id}
                     style={{ left: `${leftPct}%`, top: `${topPct}%` }}
-                    className={`absolute h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 ${dotColor}`}
+                    className={`absolute h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-xs ${dotColor}`}
                   />
                 );
               })}
-              {/* Camera Viewport Frame */}
               <div
                 style={{
                   left: `${viewportRect.left * 100}%`,
@@ -837,11 +832,11 @@ export default function KnowledgeLandscape({
           <div className="border-b-2 border-neutral-900 pb-4">
             <div className="flex flex-wrap items-center gap-2">
               {activeIsBridge ? (
-                <span className="inline-flex items-center gap-1 border border-neutral-900 bg-neutral-900 px-2 py-0.5 text-[10px] font-black uppercase text-white">
+                <span className="inline-flex items-center gap-1 rounded-full bg-neutral-900 px-2.5 py-0.5 text-[10px] font-black uppercase text-white">
                   <Shield className="h-3 w-3 text-red-500" /> River Bridge Boss (2–3 Levels)
                 </span>
               ) : activeIsIsland ? (
-                <span className="inline-flex items-center gap-1 border border-teal-800 bg-teal-800 px-2 py-0.5 text-[10px] font-black uppercase text-white">
+                <span className="inline-flex items-center gap-1 rounded-full bg-teal-800 px-2.5 py-0.5 text-[10px] font-black uppercase text-white">
                   <Anchor className="h-3 w-3" /> Application Island ({activeBlock.gridX},{' '}
                   {activeBlock.gridY})
                 </span>
@@ -852,19 +847,19 @@ export default function KnowledgeLandscape({
               )}
 
               {activeBlock.biomeName && (
-                <span className="inline-flex items-center gap-1 border border-neutral-900 bg-neutral-100 px-2 py-0.5 text-[10px] font-black uppercase text-neutral-900">
+                <span className="inline-flex items-center gap-1 rounded-full border border-neutral-300 bg-neutral-100 px-2.5 py-0.5 text-[10px] font-black uppercase text-neutral-900">
                   <MapPin className="h-2.5 w-2.5 text-red-600" />
                   {activeBlock.biomeName}
                 </span>
               )}
 
               {isGoldStatus(activeBlock.status) && (
-                <span className="inline-flex items-center gap-1 border border-amber-600 bg-amber-300 px-2 py-0.5 text-[10px] font-black uppercase text-amber-950">
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-600 bg-amber-300 px-2.5 py-0.5 text-[10px] font-black uppercase text-amber-950">
                   <Award className="h-3 w-3" /> Gold Mastered
                 </span>
               )}
               {isClearedStatus(activeBlock.status) && (
-                <span className="inline-flex items-center gap-1 border border-red-600 bg-red-50 px-2 py-0.5 text-[10px] font-black uppercase text-red-700">
+                <span className="inline-flex items-center gap-1 rounded-full border border-red-600 bg-red-50 px-2.5 py-0.5 text-[10px] font-black uppercase text-red-700">
                   <CheckCircle2 className="h-3 w-3" /> Region Unlocked
                 </span>
               )}
@@ -873,7 +868,7 @@ export default function KnowledgeLandscape({
           </div>
 
           <div
-            className={`border-2 p-4 ${
+            className={`rounded-xl border-2 p-4 ${
               activeIsBridge
                 ? 'border-neutral-900 bg-slate-900 text-white'
                 : activeIsIsland
@@ -924,7 +919,7 @@ export default function KnowledgeLandscape({
         <div className="mt-6 space-y-3">
           <a
             href={`/course/${courseId}/block/${activeBlock.id}`}
-            className={`flex w-full items-center justify-center gap-2 border-2 py-4 text-sm font-black uppercase tracking-wider text-white shadow-[4px_4px_0px_#0a0a0a] transition hover:-translate-y-0.5 ${
+            className={`flex w-full items-center justify-center gap-2 rounded-xl border-2 py-4 text-sm font-black uppercase tracking-wider text-white shadow-md transition hover:-translate-y-0.5 ${
               activeIsBridge
                 ? 'border-neutral-900 bg-neutral-900 hover:border-red-600 hover:bg-red-600'
                 : activeIsIsland
@@ -943,7 +938,7 @@ export default function KnowledgeLandscape({
           {canPracticeInfinite && (
             <a
               href={`/course/${courseId}/block/${activeBlock.id}?mode=practice`}
-              className="flex w-full items-center justify-center gap-2 border-2 border-neutral-900 bg-white py-3.5 text-sm font-black uppercase tracking-wider text-neutral-900 shadow-[4px_4px_0px_#dc2626] transition hover:-translate-y-0.5 hover:bg-neutral-100"
+              className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-neutral-900 bg-white py-3.5 text-sm font-black uppercase tracking-wider text-neutral-900 shadow-sm transition hover:-translate-y-0.5 hover:bg-neutral-100"
             >
               <InfinityIcon className="h-4 w-4 text-red-600" />
               Practice
