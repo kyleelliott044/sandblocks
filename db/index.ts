@@ -31,6 +31,7 @@ export async function ensureTablesExist() {
       slug TEXT NOT NULL,
       title TEXT NOT NULL,
       concept_scope TEXT NOT NULL DEFAULT '',
+      biome_name TEXT NOT NULL DEFAULT '',
       tile_type TEXT NOT NULL DEFAULT 'standard',
       grid_x INTEGER NOT NULL,
       grid_y INTEGER NOT NULL,
@@ -39,18 +40,29 @@ export async function ensureTablesExist() {
       current_level INTEGER NOT NULL DEFAULT 1,
       lesson_markdown TEXT NOT NULL DEFAULT '',
       examples JSONB NOT NULL DEFAULT '[]'::jsonb,
-      explained_simply TEXT NOT NULL DEFAULT '',
+      explainedSimply TEXT NOT NULL DEFAULT '',
       small_hurdle JSONB NOT NULL DEFAULT '{"levels":[],"questions":[]}'::jsonb,
       large_hurdle JSONB NOT NULL DEFAULT '{"scenarioPrompt":"","rubricCriteria":[],"referenceSolution":""}'::jsonb,
       status TEXT NOT NULL DEFAULT 'clouded',
       mastery_score INTEGER NOT NULL DEFAULT 0,
-      last_feedback TEXT
+      last_feedback TEXT,
+      last_studied_at TIMESTAMP
     );
   `);
 
   await db.execute(sql`
     ALTER TABLE blocks
     ADD COLUMN IF NOT EXISTS tile_type TEXT NOT NULL DEFAULT 'standard';
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE blocks
+    ADD COLUMN IF NOT EXISTS biome_name TEXT NOT NULL DEFAULT '';
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE blocks
+    ADD COLUMN IF NOT EXISTS last_studied_at TIMESTAMP;
   `);
 
   await db.execute(sql`
