@@ -1,10 +1,11 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { db, ensureTablesExist } from '@/db';
-import { courses, blocks } from '@/db/schema';
+import { courses, blocks, CourseDomain } from '@/db/schema';
 import { asc, eq } from 'drizzle-orm';
 import { ArrowLeft } from 'lucide-react';
 import KnowledgeLandscape, { GridBlockItem } from '@/components/KnowledgeLandscape';
+import EditCourseMarkdownDrawer from '@/components/EditCourseMarkdownDrawer';
 
 export const dynamic = 'force-dynamic';
 
@@ -54,10 +55,18 @@ export default async function CoursePage({
   const islandCount = gridBlocks.filter((b) => b.tileType === 'island').length;
   const domainLabel = DOMAIN_LABELS[course.domain] || 'Misc';
 
+  const fallbackMarkdown =
+    course.sourceMarkdown && course.sourceMarkdown.trim().length > 0
+      ? course.sourceMarkdown
+      : `# ${course.title}\n${course.description}\n\n` +
+        rawBlocks
+          .map((b) => `### ${b.title}\n- ${b.conceptScope || b.title}`)
+          .join('\n\n');
+
   return (
     <main className="min-h-screen bg-white text-neutral-900">
       <header className="border-b-2 border-red-600 bg-white px-6 py-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
             <Link
               href="/"
@@ -68,30 +77,41 @@ export default async function CoursePage({
             </Link>
             <span className="text-neutral-300">|</span>
             <div className="flex flex-wrap items-center gap-2 font-black tracking-tight">
-              <span className="inline-block h-4 w-4 bg-red-600" />
+              <span className="inline-block h-4 w-4 rounded-sm bg-red-600" />
               <span>{course.title}</span>
-              <span className="border border-neutral-900 bg-neutral-100 px-2 py-0.5 text-[11px] font-black uppercase text-neutral-900">
+              <span className="rounded-full border border-neutral-900 bg-neutral-100 px-2.5 py-0.5 text-[11px] font-black uppercase text-neutral-900">
                 {domainLabel}
               </span>
-              <span className="border border-neutral-300 bg-neutral-100 px-2 py-0.5 text-xs font-bold text-neutral-600">
+              <span className="rounded-full border border-neutral-300 bg-neutral-100 px-2.5 py-0.5 text-xs font-bold text-neutral-600">
                 {gridBlocks.length} Tiles
               </span>
               {bridgeCount > 0 && (
-                <span className="border border-sky-700 bg-sky-50 px-2 py-0.5 text-xs font-bold text-sky-900">
+                <span className="rounded-full border border-sky-700 bg-sky-50 px-2.5 py-0.5 text-xs font-bold text-sky-900">
                   {bridgeCount} {bridgeCount === 1 ? 'Bridge' : 'Bridges'}
                 </span>
               )}
               {islandCount > 0 && (
-                <span className="border border-teal-700 bg-teal-50 px-2 py-0.5 text-xs font-bold text-teal-900">
+                <span className="rounded-full border border-teal-700 bg-teal-50 px-2.5 py-0.5 text-xs font-bold text-teal-900">
                   {islandCount} Island {islandCount === 1 ? 'Tile' : 'Tiles'}
                 </span>
               )}
             </div>
           </div>
+
+          <EditCourseMarkdownDrawer
+            courseId={course.id}
+            courseTitle={course.title}
+            domain={(course.domain as CourseDomain) || 'misc'}
+            initialMarkdown={fallbackMarkdown}
+          />
         </div>
       </header>
 
-      <KnowledgeLandscape courseId={course.id} initialBlocks={gridBlocks} />
+      <KnowledgeLandscape
+        key={gridBlocks.map((b) => b.id).join('-')}
+        courseId={course.id}
+        initialBlocks={gridBlocks}
+      />
     </main>
   );
 }
