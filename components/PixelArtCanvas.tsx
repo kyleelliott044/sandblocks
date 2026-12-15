@@ -105,7 +105,7 @@ function rasterizePrimitives(primitives: PixelPrimitive[]): CellColor[][] {
   const grid = createGrid();
 
   for (const p of primitives) {
-    const color: CellColor = (p.c as CellColor) || 2;
+    const color: CellColor = ('c' in p && p.c ? p.c : 2) as CellColor;
 
     if (p.op === 'axes') {
       const ox = p.ox ?? 8;
