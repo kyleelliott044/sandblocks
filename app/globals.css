@@ -7,7 +7,7 @@
     transform: translateY(0px) scale(1);
   }
   50% {
-    transform: translateY(-2px) scale(1.03);
+    transform: translateY(-3px) scale(1.03);
   }
 }
 
@@ -20,10 +20,25 @@
   }
 }
 
+@keyframes tilePopIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.92) translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0px);
+  }
+}
+
 .animate-cloud-drift {
   animation: cloudDrift 4.5s ease-in-out infinite;
 }
 
 .animate-character-bob {
   animation: characterBob 1.8s ease-in-out infinite;
+}
+
+.animate-tile-pop {
+  animation: tilePopIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
