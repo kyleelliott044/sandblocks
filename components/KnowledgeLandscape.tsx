@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import {
   Award,
   BookOpen,
@@ -13,6 +13,8 @@ import {
   Shield,
   Waves,
   Crosshair,
+  Anchor,
+  MapPin,
 } from 'lucide-react';
 import FormattedText from '@/components/FormattedText';
 import { deleteCourse } from '@/app/actions/deleteCourse';
@@ -23,7 +25,8 @@ export type GridBlockItem = {
   slug: string;
   title: string;
   conceptScope: string;
-  tileType?: 'standard' | 'bridge';
+  biomeName?: string;
+  tileType?: 'standard' | 'bridge' | 'island';
   gridX: number;
   gridY: number;
   currentLevel?: number;
@@ -41,6 +44,24 @@ const CHARACTERS: { id: CharacterId; label: string }[] = [
 ];
 
 const FOCUS_ZOOM_SIZE = 124;
+
+// Subtle biome palette accents cycled deterministically by biome name
+const BIOME_PALETTES = [
+  { bg: 'bg-emerald-50/80', border: 'border-emerald-300', badge: 'bg-emerald-900 text-emerald-100' },
+  { bg: 'bg-amber-50/75', border: 'border-amber-300', badge: 'bg-amber-950 text-amber-100' },
+  { bg: 'bg-rose-50/75', border: 'border-rose-300', badge: 'bg-rose-950 text-rose-100' },
+  { bg: 'bg-indigo-50/75', border: 'border-indigo-300', badge: 'bg-indigo-950 text-indigo-100' },
+  { bg: 'bg-stone-100/90', border: 'border-stone-400', badge: 'bg-stone-900 text-stone-100' },
+];
+
+function getBiomePalette(biomeName?: string) {
+  if (!biomeName) return BIOME_PALETTES[0];
+  let hash = 0;
+  for (let i = 0; i < biomeName.length; i++) {
+    hash = (hash * 31 + biomeName.charCodeAt(i)) >>> 0;
+  }
+  return BIOME_PALETTES[hash % BIOME_PALETTES.length];
+}
 
 /** Custom Red-and-White Character Sprite rendered on the active tile */
 function BoardCharacter({ type }: { type: CharacterId }) {
@@ -113,10 +134,9 @@ function BoardCharacter({ type }: { type: CharacterId }) {
   );
 }
 
-/** Deterministic pseudo-random helper so organic cloud positions stay stable across renders */
 function seededOffset(x: number, y: number, salt: number) {
   const n = Math.sin(x * 127.1 + y * 311.7 + salt * 74.7) * 43758.5453;
-  return n - Math.floor(n); // 0..1
+  return n - Math.floor(n);
 }
 
 export default function KnowledgeLandscape({
@@ -136,9 +156,19 @@ export default function KnowledgeLandscape({
   const [character, setCharacter] = useState<CharacterId>('knight');
   const [deleting, setDeleting] = useState(false);
 
+  // Drag-to-pan + viewport scroll state for corner minimap
   const boardContainerRef = useRef<HTMLDivElement | null>(null);
   const boardInnerRef = useRef<HTMLDivElement | null>(null);
   const hasCenteredInitially = useRef(false);
+  const isDraggingRef = useRef(false);
+  const dragMovedRef = useRef(false);
+  const dragStartRef = useRef({ x: 0, y: 0, scrollLeft: 0, scrollTop: 0 });
+  const [viewportRect, setViewportRect] = useState({
+    left: 0,
+    top: 0,
+    width: 1,
+    height: 1,
+  });
 
   const activeBlock =
     initialBlocks.find((b) => b.id === selectedId) || startingBlock;
@@ -155,7 +185,19 @@ export default function KnowledgeLandscape({
   const gap = 8;
   const pitch = tileSize + gap;
 
-  /** Smoothly pans the scrollable viewport so targetBlock sits dead-center */
+  const updateViewportRect = useCallback(() => {
+    const container = boardContainerRef.current;
+    if (!container) return;
+    const totalW = Math.max(1, container.scrollWidth);
+    const totalH = Math.max(1, container.scrollHeight);
+    setViewportRect({
+      left: container.scrollLeft / totalW,
+      top: container.scrollTop / totalH,
+      width: Math.min(1, container.clientWidth / totalW),
+      height: Math.min(1, container.clientHeight / totalH),
+    });
+  }, []);
+
   const panToBlock = useCallback(
     (targetBlock: GridBlockItem, targetTileSize: number, smooth = true) => {
       const container = boardContainerRef.current;
@@ -166,12 +208,8 @@ export default function KnowledgeLandscape({
       const cIdx = targetBlock.gridX - minX;
       const rIdx = targetBlock.gridY - minY;
 
-      // Board inner offset inside container (includes p-10 = 40px padding + any auto centering)
-      const boardOffsetLeft = inner.offsetLeft;
-      const boardOffsetTop = inner.offsetTop;
-
-      const tileCenterX = boardOffsetLeft + cIdx * targetPitch + targetTileSize / 2;
-      const tileCenterY = boardOffsetTop + rIdx * targetPitch + targetTileSize / 2;
+      const tileCenterX = inner.offsetLeft + cIdx * targetPitch + targetTileSize / 2;
+      const tileCenterY = inner.offsetTop + rIdx * targetPitch + targetTileSize / 2;
 
       const targetScrollLeft = Math.max(0, tileCenterX - container.clientWidth / 2);
       const targetScrollTop = Math.max(0, tileCenterY - container.clientHeight / 2);
@@ -181,21 +219,54 @@ export default function KnowledgeLandscape({
         top: targetScrollTop,
         behavior: smooth ? 'smooth' : 'auto',
       });
+      requestAnimationFrame(updateViewportRect);
     },
-    [minX, minY]
+    [minX, minY, updateViewportRect]
   );
 
-  // Center the camera whenever selectedId or tileSize changes
   useEffect(() => {
     if (!activeBlock) return;
     const smooth = hasCenteredInitially.current;
-    // Wait one animation frame so DOM dimensions reflect the new tileSize before computing scroll offsets
     const frame = requestAnimationFrame(() => {
       panToBlock(activeBlock, tileSize, smooth);
       hasCenteredInitially.current = true;
     });
     return () => cancelAnimationFrame(frame);
   }, [activeBlock, tileSize, panToBlock]);
+
+  // Compute biome banner anchor positions for revealed regions
+  const biomeBanners = useMemo(() => {
+    const grouped = new Map<
+      string,
+      { name: string; minX: number; maxX: number; minY: number; count: number }
+    >();
+
+    for (const b of initialBlocks) {
+      if (b.status === 'clouded' || !b.biomeName) continue;
+      const existing = grouped.get(b.biomeName);
+      if (!existing) {
+        grouped.set(b.biomeName, {
+          name: b.biomeName,
+          minX: b.gridX,
+          maxX: b.gridX,
+          minY: b.gridY,
+          count: 1,
+        });
+      } else {
+        existing.minX = Math.min(existing.minX, b.gridX);
+        existing.maxX = Math.max(existing.maxX, b.gridX);
+        existing.minY = Math.min(existing.minY, b.gridY);
+        existing.count += 1;
+      }
+    }
+
+    return Array.from(grouped.values()).map((g) => ({
+      ...g,
+      centerX: ((g.minX + g.maxX) / 2 - minX) * pitch + tileSize / 2,
+      topY: (g.minY - minY) * pitch - 16,
+      palette: getBiomePalette(g.name),
+    }));
+  }, [initialBlocks, minX, minY, pitch, tileSize]);
 
   if (!initialBlocks || initialBlocks.length === 0) {
     return (
@@ -205,21 +276,63 @@ export default function KnowledgeLandscape({
     );
   }
 
-  /** Clicking any tile selects it, zooms in to FOCUS_ZOOM_SIZE, and smoothly pans to center it */
   function handleSelectTile(block: GridBlockItem) {
+    if (dragMovedRef.current) return;
     setSelectedId(block.id);
     setTileSize((prev) => Math.max(prev, FOCUS_ZOOM_SIZE));
   }
 
-  // River runs vertically down column x = 2 whenever the map spans across x >= 2
-  const hasRiver = Math.max(...xs) >= 2;
+  function handleMouseDown(e: React.MouseEvent<HTMLDivElement>) {
+    if (e.button !== 0) return;
+    const container = boardContainerRef.current;
+    if (!container) return;
+    isDraggingRef.current = true;
+    dragMovedRef.current = false;
+    dragStartRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      scrollLeft: container.scrollLeft,
+      scrollTop: container.scrollTop,
+    };
+  }
+
+  function handleMouseMove(e: React.MouseEvent<HTMLDivElement>) {
+    if (!isDraggingRef.current) return;
+    const container = boardContainerRef.current;
+    if (!container) return;
+    const dx = e.clientX - dragStartRef.current.x;
+    const dy = e.clientY - dragStartRef.current.y;
+    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+      dragMovedRef.current = true;
+    }
+    container.scrollLeft = dragStartRef.current.scrollLeft - dx;
+    container.scrollTop = dragStartRef.current.scrollTop - dy;
+    updateViewportRect();
+  }
+
+  function handleMouseUp() {
+    isDraggingRef.current = false;
+    setTimeout(() => {
+      dragMovedRef.current = false;
+    }, 40);
+  }
+
+  // Water channels: primary river at x = 2, plus island strait at x = 7 whenever islands exist
+  const maxBlockX = Math.max(...xs);
+  const hasRiver = maxBlockX >= 2;
+  const hasIslandStrait =
+    initialBlocks.some((b) => b.tileType === 'island') || maxBlockX >= 7;
   const riverColIndex = 2 - minX;
+  const straitColIndex = 7 - minX;
 
   const isGoldStatus = (s: string) => s === 'gold' || s === 'mastered';
   const isClearedStatus = (s: string) => s === 'cleared' || s === 'small_cleared';
-  const isBridgeTile = (b: GridBlockItem) => b.tileType === 'bridge' || b.gridX === 2;
+  const isBridgeTile = (b: GridBlockItem) =>
+    b.tileType === 'bridge' || b.gridX === 2 || b.gridX === 7;
+  const isIslandTile = (b: GridBlockItem) => b.tileType === 'island' || b.gridX >= 8;
 
   const activeIsBridge = isBridgeTile(activeBlock);
+  const activeIsIsland = isIslandTile(activeBlock);
   const requiredLevelsForActive = activeIsBridge ? 3 : 5;
 
   const canPracticeInfinite =
@@ -250,8 +363,9 @@ export default function KnowledgeLandscape({
       const block = initialBlocks.find((b) => b.gridX === x && b.gridY === y);
       const isRevealedOrBetter = block && block.status !== 'clouded';
       const isOpenRiverWater = hasRiver && x === 2 && !block;
+      const isOpenStraitWater = hasIslandStrait && x === 7 && !block;
 
-      if (!isRevealedOrBetter && !isOpenRiverWater) {
+      if (!isRevealedOrBetter && !isOpenRiverWater && !isOpenStraitWater) {
         const jitterX = (seededOffset(x, y, 1) - 0.5) * (tileSize * 0.46);
         const jitterY = (seededOffset(x, y, 2) - 0.5) * (tileSize * 0.46);
         const scale = 1.65 + seededOffset(x, y, 3) * 0.52;
@@ -279,11 +393,11 @@ export default function KnowledgeLandscape({
 
   return (
     <div className="grid min-h-[calc(100vh-66px)] lg:grid-cols-12">
-      {/* LEFT: Open-Exploration Fog-of-War Strategy Board with River & Bridges */}
-      <div className="flex flex-col justify-between border-b-2 border-neutral-200 bg-neutral-100 p-5 lg:col-span-8 lg:border-b-0 lg:border-r-2">
+      {/* LEFT: Open-Exploration Fog-of-War Strategy Board with Scattered Spawns, Biomes & Islands */}
+      <div className="relative flex flex-col justify-between border-b-2 border-neutral-200 bg-neutral-100 p-5 lg:col-span-8 lg:border-b-0 lg:border-r-2">
         {/* Legend + Avatar, Zoom & Delete Toolbar */}
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3.5 text-xs font-bold uppercase tracking-wider">
+          <div className="flex flex-wrap items-center gap-3 text-xs font-bold uppercase tracking-wider">
             <span className="flex items-center gap-1.5">
               <span className="inline-block h-3.5 w-3.5 border-2 border-neutral-900 bg-white" />
               Revealed
@@ -294,7 +408,11 @@ export default function KnowledgeLandscape({
             </span>
             <span className="flex items-center gap-1.5">
               <span className="inline-block h-3.5 w-3.5 border-2 border-sky-700 bg-neutral-900" />
-              River Bridge
+              Bridge
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="inline-block h-3.5 w-3.5 border-2 border-teal-700 bg-teal-50" />
+              App Island
             </span>
             <span className="flex items-center gap-1.5">
               <span className="inline-block h-3.5 w-3.5 border-2 border-amber-600 bg-amber-400" />
@@ -303,18 +421,16 @@ export default function KnowledgeLandscape({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Center Camera on Selected Tile */}
             <button
               type="button"
               onClick={() => panToBlock(activeBlock, tileSize, true)}
               title="Center Camera on Selected Tile"
-              className="flex items-center gap-1 border-2 border-neutral-900 bg-white px-2.5 py-1 text-xs font-bold text-neutral-900 hover:bg-neutral-100"
+              className="flex items-center gap-1 border-2 border-neutral-900 bg-white px-2.5 py-1 text-xs font-bold text-neutral-900 transition hover:bg-neutral-100"
             >
               <Crosshair className="h-3.5 w-3.5 text-red-600" />
               Center
             </button>
 
-            {/* Character Switcher */}
             <div className="flex items-center gap-1.5 border-2 border-neutral-900 bg-white px-2.5 py-1 text-xs font-bold">
               <Compass className="h-3.5 w-3.5 text-red-600" />
               <select
@@ -331,7 +447,6 @@ export default function KnowledgeLandscape({
               </select>
             </div>
 
-            {/* Map Zoom Controls */}
             <div className="flex items-center gap-1 border-2 border-neutral-900 bg-white p-0.5">
               <button
                 type="button"
@@ -352,7 +467,6 @@ export default function KnowledgeLandscape({
               </button>
             </div>
 
-            {/* Delete Course */}
             <button
               type="button"
               onClick={handleDeleteCourse}
@@ -366,254 +480,354 @@ export default function KnowledgeLandscape({
           </div>
         </div>
 
-        {/* Scrollable Board with River Channel + Continuous Cloud Canopy */}
-        <div
-          ref={boardContainerRef}
-          className="relative my-auto max-h-[75vh] overflow-auto scroll-smooth border-2 border-neutral-300 bg-neutral-200/70 p-16 shadow-inner"
-        >
+        {/* Scrollable & Draggable Board with Water Channels, Biomes & Cloud Canopy */}
+        <div className="relative my-auto">
           <div
-            ref={boardInnerRef}
-            className="relative mx-auto transition-[width,height] duration-300 ease-out"
-            style={{
-              width: `${cols * pitch - gap}px`,
-              height: `${rows * pitch - gap}px`,
-            }}
+            ref={boardContainerRef}
+            onMouseDown={handleMouseDown}
+            onMouseMove={handleMouseMove}
+            onMouseUp={handleMouseUp}
+            onMouseLeave={handleMouseUp}
+            onScroll={updateViewportRect}
+            className="relative max-h-[75vh] cursor-grab overflow-auto border-2 border-neutral-300 bg-neutral-200/70 p-16 shadow-inner active:cursor-grabbing"
           >
-            {/* LAYER 0: River / Water Feature along gridX = 2 */}
-            {hasRiver && riverColIndex >= 0 && riverColIndex < cols && (
-              <div
-                aria-hidden="true"
-                style={{
-                  position: 'absolute',
-                  left: `${riverColIndex * pitch - gap / 2}px`,
-                  top: 0,
-                  width: `${tileSize + gap}px`,
-                  height: '100%',
-                }}
-                className="pointer-events-none z-0 overflow-hidden border-x-4 border-sky-800/40 bg-gradient-to-b from-sky-500 via-cyan-600 to-sky-600 shadow-[inset_0_0_24px_rgba(3,105,161,0.55)] transition-all duration-300"
-              >
-                <svg className="h-full w-full opacity-35" xmlns="http://www.w3.org/2000/svg">
-                  <defs>
-                    <pattern
-                      id="riverWaves"
-                      width="48"
-                      height="64"
-                      patternUnits="userSpaceOnUse"
-                    >
-                      <path
-                        d="M 8 12 Q 16 6, 24 12 T 40 12"
-                        fill="none"
-                        stroke="#e0f2fe"
-                        strokeWidth="2.5"
-                        strokeLinecap="round"
-                      />
-                      <path
-                        d="M 4 36 Q 12 30, 20 36 T 36 36"
-                        fill="none"
-                        stroke="#bae6fd"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                      />
-                      <path
-                        d="M 10 54 Q 18 48, 26 54 T 42 54"
-                        fill="none"
-                        stroke="#ffffff"
-                        strokeWidth="1.8"
-                        strokeLinecap="round"
-                      />
-                    </pattern>
-                  </defs>
-                  <rect width="100%" height="100%" fill="url(#riverWaves)" />
-                </svg>
-              </div>
-            )}
-
-            {/* LAYER 1: Underlying Square Tile Board */}
             <div
-              className="relative z-10 grid transition-all duration-300 ease-out"
+              ref={boardInnerRef}
+              className="relative mx-auto select-none transition-[width,height] duration-300 ease-out"
               style={{
-                gap: `${gap}px`,
-                gridTemplateColumns: `repeat(${cols}, ${tileSize}px)`,
+                width: `${cols * pitch - gap}px`,
+                height: `${rows * pitch - gap}px`,
               }}
             >
-              {Array.from({ length: rows }).map((_, rIdx) => {
-                const y = minY + rIdx;
-                return Array.from({ length: cols }).map((__, cIdx) => {
-                  const x = minX + cIdx;
-                  const block = initialBlocks.find(
-                    (b) => b.gridX === x && b.gridY === y
-                  );
-
-                  if (!block && hasRiver && x === 2) {
-                    return (
-                      <div
-                        key={`river-${x},${y}`}
-                        className="flex aspect-square items-center justify-center text-sky-100/50"
+              {/* LAYER 0A: Primary River Channel along gridX = 2 */}
+              {hasRiver && riverColIndex >= 0 && riverColIndex < cols && (
+                <div
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    left: `${riverColIndex * pitch - gap / 2}px`,
+                    top: 0,
+                    width: `${tileSize + gap}px`,
+                    height: '100%',
+                  }}
+                  className="pointer-events-none z-0 overflow-hidden border-x-4 border-sky-800/40 bg-gradient-to-b from-sky-500 via-cyan-600 to-sky-600 shadow-[inset_0_0_24px_rgba(3,105,161,0.55)] transition-all duration-300"
+                >
+                  <svg className="h-full w-full opacity-35" xmlns="http://www.w3.org/2000/svg">
+                    <defs>
+                      <pattern
+                        id="riverWaves"
+                        width="48"
+                        height="64"
+                        patternUnits="userSpaceOnUse"
                       >
-                        <Waves className="h-5 w-5" />
-                      </div>
+                        <path
+                          d="M 8 12 Q 16 6, 24 12 T 40 12"
+                          fill="none"
+                          stroke="#e0f2fe"
+                          strokeWidth="2.5"
+                          strokeLinecap="round"
+                        />
+                        <path
+                          d="M 4 36 Q 12 30, 20 36 T 36 36"
+                          fill="none"
+                          stroke="#bae6fd"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                        />
+                        <path
+                          d="M 10 54 Q 18 48, 26 54 T 42 54"
+                          fill="none"
+                          stroke="#ffffff"
+                          strokeWidth="1.8"
+                          strokeLinecap="round"
+                        />
+                      </pattern>
+                    </defs>
+                    <rect width="100%" height="100%" fill="url(#riverWaves)" />
+                  </svg>
+                </div>
+              )}
+
+              {/* LAYER 0B: Application Island Strait along gridX = 7 */}
+              {hasIslandStrait && straitColIndex >= 0 && straitColIndex < cols && (
+                <div
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    left: `${straitColIndex * pitch - gap / 2}px`,
+                    top: 0,
+                    width: `${tileSize + gap}px`,
+                    height: '100%',
+                  }}
+                  className="pointer-events-none z-0 overflow-hidden border-x-4 border-teal-800/40 bg-gradient-to-b from-teal-500 via-cyan-700 to-teal-600 shadow-[inset_0_0_24px_rgba(15,118,110,0.55)] transition-all duration-300"
+                >
+                  <svg className="h-full w-full opacity-35" xmlns="http://www.w3.org/2000/svg">
+                    <rect width="100%" height="100%" fill="url(#riverWaves)" />
+                  </svg>
+                </div>
+              )}
+
+              {/* LAYER 1: Underlying Square Tile Board */}
+              <div
+                className="relative z-10 grid transition-all duration-300 ease-out"
+                style={{
+                  gap: `${gap}px`,
+                  gridTemplateColumns: `repeat(${cols}, ${tileSize}px)`,
+                }}
+              >
+                {Array.from({ length: rows }).map((_, rIdx) => {
+                  const y = minY + rIdx;
+                  return Array.from({ length: cols }).map((__, cIdx) => {
+                    const x = minX + cIdx;
+                    const block = initialBlocks.find(
+                      (b) => b.gridX === x && b.gridY === y
                     );
-                  }
 
-                  if (!block) {
-                    return (
-                      <div
-                        key={`terrain-${x},${y}`}
-                        className="aspect-square border border-neutral-300/40 bg-neutral-200/50"
-                      />
-                    );
-                  }
+                    if (!block && ((hasRiver && x === 2) || (hasIslandStrait && x === 7))) {
+                      return (
+                        <div
+                          key={`water-${x},${y}`}
+                          className="flex aspect-square items-center justify-center text-sky-100/50"
+                        >
+                          <Waves className="h-5 w-5" />
+                        </div>
+                      );
+                    }
 
-                  const isClouded = block.status === 'clouded';
-                  const isGold = isGoldStatus(block.status);
-                  const isCleared = isClearedStatus(block.status);
-                  const isBridge = isBridgeTile(block);
-                  const isSelected = block.id === activeBlock.id;
+                    if (!block) {
+                      return (
+                        <div
+                          key={`terrain-${x},${y}`}
+                          className="aspect-square border border-neutral-300/40 bg-neutral-200/50"
+                        />
+                      );
+                    }
 
-                  if (isClouded) {
-                    return (
-                      <div
-                        key={block.id}
-                        className={`aspect-square ${
-                          isBridge
-                            ? 'border-2 border-dashed border-sky-950/60 bg-slate-800/40'
-                            : 'border border-neutral-300/60 bg-neutral-200/80'
-                        }`}
-                      />
-                    );
-                  }
+                    const isClouded = block.status === 'clouded';
+                    const isGold = isGoldStatus(block.status);
+                    const isCleared = isClearedStatus(block.status);
+                    const isBridge = isBridgeTile(block);
+                    const isIsland = isIslandTile(block);
+                    const isSelected = block.id === activeBlock.id;
+                    const biomePalette = getBiomePalette(block.biomeName);
 
-                  if (isBridge) {
+                    if (isClouded) {
+                      return (
+                        <div
+                          key={block.id}
+                          className={`aspect-square ${
+                            isBridge
+                              ? 'border-2 border-dashed border-sky-950/60 bg-slate-800/40'
+                              : isIsland
+                              ? 'border-2 border-dashed border-teal-700/50 bg-teal-100/50'
+                              : 'border border-neutral-300/60 bg-neutral-200/80'
+                          }`}
+                        />
+                      );
+                    }
+
+                    if (isBridge) {
+                      return (
+                        <button
+                          key={block.id}
+                          type="button"
+                          onClick={() => handleSelectTile(block)}
+                          style={{
+                            width: `${tileSize + 14}px`,
+                            marginLeft: '-7px',
+                          }}
+                          className={`animate-tile-pop relative flex aspect-square flex-col justify-between border-[3px] p-2 text-left transition-all duration-300 ${
+                            isGold
+                              ? 'border-amber-500 bg-gradient-to-br from-neutral-900 via-amber-950 to-neutral-900 text-amber-200 shadow-[0_6px_0_#d97706,0_10px_18px_rgba(0,0,0,0.45)]'
+                              : isCleared
+                              ? 'border-red-500 bg-neutral-900 text-white shadow-[0_6px_0_#dc2626,0_10px_18px_rgba(0,0,0,0.4)]'
+                              : 'border-sky-300 bg-slate-900 text-white shadow-[0_6px_0_#0284c7,0_10px_18px_rgba(0,0,0,0.45)] hover:-translate-y-0.5 hover:border-red-500'
+                          } ${isSelected ? 'z-20 scale-[1.08] ring-4 ring-red-500/60' : 'z-10'}`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-y-1 -left-1.5 w-1 bg-amber-500/80"
+                          />
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-y-1 -right-1.5 w-1 bg-amber-500/80"
+                          />
+
+                          <div className="flex w-full items-center justify-between gap-1">
+                            <span className="inline-flex items-center gap-0.5 bg-red-600 px-1 py-0.5 text-[8px] font-black uppercase tracking-wider text-white">
+                              <Shield className="h-2.5 w-2.5" />
+                              Bridge
+                            </span>
+                            {isGold ? (
+                              <Award className="h-3.5 w-3.5 text-amber-400" />
+                            ) : (
+                              <span className="text-[8px] font-black text-sky-300">2–3 LV</span>
+                            )}
+                          </div>
+
+                          <span className="line-clamp-3 text-[11px] font-black leading-tight tracking-tight">
+                            {block.title}
+                          </span>
+
+                          {isSelected && <BoardCharacter type={character} />}
+                        </button>
+                      );
+                    }
+
                     return (
                       <button
                         key={block.id}
                         type="button"
                         onClick={() => handleSelectTile(block)}
-                        style={{
-                          width: `${tileSize + 14}px`,
-                          marginLeft: '-7px',
-                        }}
-                        className={`relative flex aspect-square flex-col justify-between border-[3px] p-2 text-left transition-all duration-300 ${
+                        className={`animate-tile-pop relative flex aspect-square flex-col justify-between border-2 p-2 text-left transition-all duration-300 ${
                           isGold
-                            ? 'border-amber-500 bg-gradient-to-br from-neutral-900 via-amber-950 to-neutral-900 text-amber-200 shadow-[0_6px_0_#d97706,0_10px_18px_rgba(0,0,0,0.45)]'
+                            ? 'border-amber-600 bg-gradient-to-br from-amber-300 via-amber-400 to-amber-500 text-neutral-950 shadow-[inset_0_0_0_2px_#fef3c7]'
                             : isCleared
-                            ? 'border-red-500 bg-neutral-900 text-white shadow-[0_6px_0_#dc2626,0_10px_18px_rgba(0,0,0,0.4)]'
-                            : 'border-sky-300 bg-slate-900 text-white shadow-[0_6px_0_#0284c7,0_10px_18px_rgba(0,0,0,0.45)] hover:-translate-y-0.5 hover:border-red-500'
-                        } ${isSelected ? 'z-20 scale-[1.08] ring-4 ring-red-500/60' : 'z-10'}`}
+                            ? 'border-red-600 bg-red-50 text-neutral-900 shadow-[0_2px_0_#dc2626]'
+                            : isIsland
+                            ? 'border-teal-800 bg-teal-50 text-neutral-950 shadow-[0_3px_0_#0f766e] hover:-translate-y-0.5 hover:border-red-600'
+                            : `border-neutral-900 ${biomePalette.bg} text-neutral-900 shadow-[0_2px_0_#0a0a0a] hover:-translate-y-0.5 hover:border-red-600`
+                        } ${isSelected ? 'z-20 scale-[1.07] ring-4 ring-red-600/40' : 'z-10'}`}
                       >
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-y-1 -left-1.5 w-1 bg-amber-500/80"
-                        />
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-y-1 -right-1.5 w-1 bg-amber-500/80"
-                        />
-
-                        <div className="flex w-full items-center justify-between gap-1">
-                          <span className="inline-flex items-center gap-0.5 bg-red-600 px-1 py-0.5 text-[8px] font-black uppercase tracking-wider text-white">
-                            <Shield className="h-2.5 w-2.5" />
-                            Bridge
-                          </span>
-                          {isGold ? (
-                            <Award className="h-3.5 w-3.5 text-amber-400" />
+                        <div className="flex w-full items-center justify-between">
+                          {isIsland ? (
+                            <span className="inline-flex items-center gap-0.5 bg-teal-800 px-1 py-0.2 text-[8px] font-black uppercase text-white">
+                              <Anchor className="h-2 w-2" /> Island
+                            </span>
                           ) : (
-                            <span className="text-[8px] font-black text-sky-300">2–3 LV</span>
+                            <span
+                              className={`text-[9px] font-black uppercase ${
+                                isGold ? 'text-amber-950' : 'text-red-600'
+                              }`}
+                            >
+                              {block.gridX},{block.gridY}
+                            </span>
                           )}
+                          {isGold && <Award className="h-3.5 w-3.5 text-amber-950" />}
                         </div>
 
-                        <span className="line-clamp-3 text-[11px] font-black leading-tight tracking-tight">
+                        <span className="line-clamp-3 text-[11px] font-extrabold leading-tight">
                           {block.title}
                         </span>
 
                         {isSelected && <BoardCharacter type={character} />}
                       </button>
                     );
-                  }
+                  });
+                })}
+              </div>
 
-                  return (
-                    <button
-                      key={block.id}
-                      type="button"
-                      onClick={() => handleSelectTile(block)}
-                      className={`relative flex aspect-square flex-col justify-between border-2 p-2 text-left transition-all duration-300 ${
-                        isGold
-                          ? 'border-amber-600 bg-gradient-to-br from-amber-300 via-amber-400 to-amber-500 text-neutral-950 shadow-[inset_0_0_0_2px_#fef3c7]'
-                          : isCleared
-                          ? 'border-red-600 bg-red-50 text-neutral-900 shadow-[0_2px_0_#dc2626]'
-                          : 'border-neutral-900 bg-white text-neutral-900 shadow-[0_2px_0_#0a0a0a] hover:-translate-y-0.5 hover:border-red-600'
-                      } ${isSelected ? 'z-20 scale-[1.07] ring-4 ring-red-600/40' : 'z-10'}`}
-                    >
-                      <div className="flex w-full items-center justify-between">
-                        <span
-                          className={`text-[9px] font-black uppercase ${
-                            isGold ? 'text-amber-950' : 'text-red-600'
-                          }`}
-                        >
-                          {block.gridX},{block.gridY}
-                        </span>
-                        {isGold && <Award className="h-3.5 w-3.5 text-amber-950" />}
-                      </div>
-
-                      <span className="line-clamp-3 text-[11px] font-extrabold leading-tight">
-                        {block.title}
-                      </span>
-
-                      {isSelected && <BoardCharacter type={character} />}
-                    </button>
-                  );
-                });
-              })}
-            </div>
-
-            {/* LAYER 2: Continuous Organic Civilization-Style Cloud Canopy */}
-            <div className="pointer-events-none absolute inset-0 z-20 overflow-visible">
-              {fogNodes.map((node) => (
-                <div
-                  key={node.key}
-                  style={{
-                    position: 'absolute',
-                    left: `${node.left}px`,
-                    top: `${node.top}px`,
-                    width: `${node.size}px`,
-                    height: `${node.size}px`,
-                    transform: `translate(-50%, -50%) rotate(${node.rotation}deg)`,
-                  }}
-                >
-                  <svg
-                    viewBox="0 0 200 200"
-                    style={{ animationDelay: `${node.delay.toFixed(2)}s` }}
-                    className="animate-cloud-drift h-full w-full overflow-visible drop-shadow-[0_10px_14px_rgba(23,23,23,0.16)]"
+              {/* LAYER 1.5: Floating Silly Biome Region Banners */}
+              <div className="pointer-events-none absolute inset-0 z-15">
+                {biomeBanners.map((b) => (
+                  <div
+                    key={b.name}
+                    style={{
+                      position: 'absolute',
+                      left: `${b.centerX}px`,
+                      top: `${b.topY}px`,
+                      transform: 'translate(-50%, -100%)',
+                    }}
+                    className={`whitespace-nowrap border border-neutral-900 px-2 py-0.5 text-[9px] font-black uppercase tracking-wider shadow-[2px_2px_0px_#0a0a0a] ${b.palette.badge}`}
                   >
-                    <circle
-                      cx="100"
-                      cy="104"
-                      r="74"
-                      fill={node.isBorder ? 'rgba(229,229,229,0.72)' : 'rgba(245,245,245,0.85)'}
-                    />
-                    <g fill="#ffffff">
-                      <circle cx="74" cy="96" r="44" />
-                      <circle cx="122" cy="92" r="48" />
-                      <circle cx="98" cy="72" r="46" />
-                      <circle cx="62" cy="118" r="36" />
-                      <circle cx="136" cy="116" r="38" />
-                      <circle cx="100" cy="122" r="42" />
-                    </g>
-                    <path
-                      d="M46 132 Q100 154 154 132 Q132 146 100 146 Q68 146 46 132 Z"
-                      fill="rgba(220, 38, 38, 0.08)"
-                    />
-                  </svg>
-                </div>
-              ))}
+                    {b.name}
+                  </div>
+                ))}
+              </div>
+
+              {/* LAYER 2: Continuous Organic Civilization-Style Cloud Canopy */}
+              <div className="pointer-events-none absolute inset-0 z-20 overflow-visible">
+                {fogNodes.map((node) => (
+                  <div
+                    key={node.key}
+                    style={{
+                      position: 'absolute',
+                      left: `${node.left}px`,
+                      top: `${node.top}px`,
+                      width: `${node.size}px`,
+                      height: `${node.size}px`,
+                      transform: `translate(-50%, -50%) rotate(${node.rotation}deg)`,
+                    }}
+                  >
+                    <svg
+                      viewBox="0 0 200 200"
+                      style={{ animationDelay: `${node.delay.toFixed(2)}s` }}
+                      className="animate-cloud-drift h-full w-full overflow-visible drop-shadow-[0_10px_14px_rgba(23,23,23,0.16)]"
+                    >
+                      <circle
+                        cx="100"
+                        cy="104"
+                        r="74"
+                        fill={node.isBorder ? 'rgba(229,229,229,0.72)' : 'rgba(245,245,245,0.85)'}
+                      />
+                      <g fill="#ffffff">
+                        <circle cx="74" cy="96" r="44" />
+                        <circle cx="122" cy="92" r="48" />
+                        <circle cx="98" cy="72" r="46" />
+                        <circle cx="62" cy="118" r="36" />
+                        <circle cx="136" cy="116" r="38" />
+                        <circle cx="100" cy="122" r="42" />
+                      </g>
+                      <path
+                        d="M46 132 Q100 154 154 132 Q132 146 100 146 Q68 146 46 132 Z"
+                        fill="rgba(220, 38, 38, 0.08)"
+                      />
+                    </svg>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* CORNER RADAR MINIMAP */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-3 left-3 z-30 hidden border-2 border-neutral-900 bg-white/95 p-1.5 shadow-[3px_3px_0px_#0a0a0a] sm:block"
+          >
+            <div className="mb-1 flex items-center justify-between text-[8px] font-black uppercase tracking-wider text-neutral-500">
+              <span>Radar</span>
+              <span className="text-red-600">{clearedCount}/{initialBlocks.length}</span>
+            </div>
+            <div className="relative h-20 w-28 bg-neutral-200">
+              {initialBlocks.map((b) => {
+                const leftPct = ((b.gridX - minX) / Math.max(1, cols)) * 100;
+                const topPct = ((b.gridY - minY) / Math.max(1, rows)) * 100;
+                const dotColor =
+                  b.id === activeBlock.id
+                    ? 'bg-red-600 ring-2 ring-neutral-950 z-10'
+                    : isGoldStatus(b.status)
+                    ? 'bg-amber-400'
+                    : isClearedStatus(b.status)
+                    ? 'bg-red-400'
+                    : b.status === 'revealed'
+                    ? 'bg-white border border-neutral-900'
+                    : 'bg-neutral-400/50';
+                return (
+                  <span
+                    key={b.id}
+                    style={{ left: `${leftPct}%`, top: `${topPct}%` }}
+                    className={`absolute h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 ${dotColor}`}
+                  />
+                );
+              })}
+              {/* Camera Viewport Frame */}
+              <div
+                style={{
+                  left: `${viewportRect.left * 100}%`,
+                  top: `${viewportRect.top * 100}%`,
+                  width: `${viewportRect.width * 100}%`,
+                  height: `${viewportRect.height * 100}%`,
+                }}
+                className="absolute border border-red-600 bg-red-600/10"
+              />
             </div>
           </div>
         </div>
 
         <p className="mt-3 text-center text-xs font-medium text-neutral-600">
-          Click any tile to zoom in and center your explorer, then conquer{' '}
-          <strong className="text-neutral-900">River Bridges</strong> (2–3 synthesis levels) to
-          unlock advanced regions across the water.
+          Drag or click any tile to pan and zoom in. Push across{' '}
+          <strong className="text-neutral-900">River &amp; Strait Bridges</strong> to unlock
+          advanced regions and offshore <strong className="text-teal-800">Application Islands</strong>.
         </p>
       </div>
 
@@ -626,9 +840,21 @@ export default function KnowledgeLandscape({
                 <span className="inline-flex items-center gap-1 border border-neutral-900 bg-neutral-900 px-2 py-0.5 text-[10px] font-black uppercase text-white">
                   <Shield className="h-3 w-3 text-red-500" /> River Bridge Boss (2–3 Levels)
                 </span>
+              ) : activeIsIsland ? (
+                <span className="inline-flex items-center gap-1 border border-teal-800 bg-teal-800 px-2 py-0.5 text-[10px] font-black uppercase text-white">
+                  <Anchor className="h-3 w-3" /> Application Island ({activeBlock.gridX},{' '}
+                  {activeBlock.gridY})
+                </span>
               ) : (
                 <span className="text-xs font-black uppercase tracking-wider text-red-600">
                   Tile ({activeBlock.gridX}, {activeBlock.gridY})
+                </span>
+              )}
+
+              {activeBlock.biomeName && (
+                <span className="inline-flex items-center gap-1 border border-neutral-900 bg-neutral-100 px-2 py-0.5 text-[10px] font-black uppercase text-neutral-900">
+                  <MapPin className="h-2.5 w-2.5 text-red-600" />
+                  {activeBlock.biomeName}
                 </span>
               )}
 
@@ -650,15 +876,25 @@ export default function KnowledgeLandscape({
             className={`border-2 p-4 ${
               activeIsBridge
                 ? 'border-neutral-900 bg-slate-900 text-white'
+                : activeIsIsland
+                ? 'border-teal-800 bg-teal-50/70 text-neutral-950'
                 : 'border-neutral-200 bg-neutral-50 text-neutral-900'
             }`}
           >
             <div
               className={`mb-1 text-[11px] font-black uppercase tracking-wider ${
-                activeIsBridge ? 'text-sky-300' : 'text-neutral-500'
+                activeIsBridge
+                  ? 'text-sky-300'
+                  : activeIsIsland
+                  ? 'text-teal-800'
+                  : 'text-neutral-500'
               }`}
             >
-              {activeIsBridge ? 'Bridge Synthesis Scope' : 'Concept Scope'}
+              {activeIsBridge
+                ? 'Bridge Synthesis Scope'
+                : activeIsIsland
+                ? 'Applied Case-Study Scope'
+                : 'Concept Scope'}
             </div>
             <div className={activeIsBridge ? '[&_p]:text-neutral-100' : ''}>
               <FormattedText content={activeBlock.conceptScope || activeBlock.title} />
@@ -674,7 +910,7 @@ export default function KnowledgeLandscape({
               <span className="font-bold text-neutral-800">Step 2: Clear Frontier</span>
               <span>
                 {activeIsBridge
-                  ? 'Crosses river to East shore'
+                  ? 'Crosses water to unlock next landmass'
                   : 'Parts clouds on adjacent tiles'}
               </span>
             </div>
@@ -690,12 +926,18 @@ export default function KnowledgeLandscape({
             href={`/course/${courseId}/block/${activeBlock.id}`}
             className={`flex w-full items-center justify-center gap-2 border-2 py-4 text-sm font-black uppercase tracking-wider text-white shadow-[4px_4px_0px_#0a0a0a] transition hover:-translate-y-0.5 ${
               activeIsBridge
-                ? 'border-neutral-900 bg-neutral-900 hover:bg-red-600 hover:border-red-600'
+                ? 'border-neutral-900 bg-neutral-900 hover:border-red-600 hover:bg-red-600'
+                : activeIsIsland
+                ? 'border-teal-900 bg-teal-800 hover:border-red-600 hover:bg-red-600'
                 : 'border-red-600 bg-red-600 hover:bg-red-700'
             }`}
           >
             <BookOpen className="h-4 w-4" />
-            {activeIsBridge ? 'Challenge River Bridge →' : 'Learn Block →'}
+            {activeIsBridge
+              ? 'Challenge Bridge →'
+              : activeIsIsland
+              ? 'Launch Application Tile →'
+              : 'Learn Block →'}
           </a>
 
           {canPracticeInfinite && (
