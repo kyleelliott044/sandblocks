@@ -85,8 +85,13 @@ async function callGroqWithFallback(
     const detail = errJson?.error?.message || (await response.text());
     lastError = `Groq generation error (${response.status}) on ${model}: ${detail}`;
 
-    if (response.status === 429 || response.status >= 500) {
-      await sleep(500 * (i + 1));
+    if (response.status === 429 || response.status === 404 || response.status >= 500) {
+      const retryAfterSec = Number(response.headers.get('retry-after'));
+      const waitMs =
+        i >= 2 && !Number.isNaN(retryAfterSec) && retryAfterSec > 0
+          ? Math.min(retryAfterSec * 1000 + 250, 15000)
+          : 600 * (i + 1);
+      await sleep(waitMs);
       continue;
     }
 
@@ -144,13 +149,13 @@ export async function POST(
 Rules:
 - ${
       isFillBlank
-        ? `Generate ONLY "fill_in_blank" question(s). Include "_____" in the prompt, set "options": [], "correctIndex": 0, "placeholder": "Short answer...", and "acceptedAnswers" with all concise equivalent forms of the exact answer.`
+        ? `Generate ONLY "fill_in_blank" question(s). Include "_____" in the prompt, set "options": [], "correctIndex": 0, "placeholder": "Enter exact value or expression...", and "acceptedAnswers" with all concise equivalent forms of the exact answer. NEVER put the answer or an example of the answer in "placeholder".`
         : `Use "mcq" (4 options), "scenario_mcq" (4 options with realistic numbers/cases), or "true_false" (2 options: ["True", "False"]).`
     }
 - Output "explanation" BEFORE "correctIndex" and "acceptedAnswers" in every question object so you compute the exact arithmetic first and verify the answer matches your explanation 100%.
 - Wrap math in $...$ and double-escape all LaTeX backslashes in JSON strings (e.g. "\\\\alpha", "\\\\frac{1}{2}").
 - Do NOT repeat or copy any question in "avoidPrompts".
-- All 4 MCQ options MUST be distinct and mathematically inequivalent (never repeat the same option or put both "$3$" and "$\\sqrt{9}$" as separate choices). Always wrap math in options with $...$ (e.g. "$\\sqrt{9}$", not "\\sqrt{9}").
+- All 4 MCQ options MUST be distinct and mathematically inequivalent (never repeat the same option or put both "$3$" and "$\\\\sqrt{9}$" as separate choices). Always wrap math in options with $...$ (e.g. "$\\\\sqrt{9}$", not "\\\\sqrt{9}").
 
 Respond with ONLY raw valid JSON:
 {
@@ -162,7 +167,7 @@ Respond with ONLY raw valid JSON:
       "explanation": "Step-by-step verification",
       "correctIndex": 0,
       "acceptedAnswers": ${isFillBlank ? '["exact answer", "alternate equivalent"]' : '[]'},
-      "placeholder": ${isFillBlank ? '"Type exact value or expression..."' : '""'}
+      "placeholder": ${isFillBlank ? '"Enter exact value or expression..."' : '""'}
     }
   ]
 }`;
@@ -199,7 +204,7 @@ Respond with ONLY raw valid JSON:
           acceptedAnswers: Array.isArray(q.acceptedAnswers)
             ? q.acceptedAnswers.map(String)
             : [],
-          placeholder: q.placeholder ? String(q.placeholder) : undefined,
+          placeholder: isFillBlank ? 'Enter exact value or expression...' : undefined,
           explanation: String(q.explanation || ''),
         }))
       : [];
