@@ -17,6 +17,7 @@ interface BlueprintTile {
   slug: string;
   title: string;
   conceptScope: string;
+  biomeName?: string;
   tileType?: BlockTileType;
   gridX: number;
   gridY: number;
@@ -33,7 +34,7 @@ const MODEL_FALLBACK_CHAIN = [
   'openai/gpt-oss-120b',
   'openai/gpt-oss-20b',
   'llama-3.1-8b-instant',
-  'openai/gpt-oss-20b', // Second pass after cooldown if all buckets were briefly TPM-saturated
+  'openai/gpt-oss-20b',
 ];
 
 function extractJsonObject(raw: string): string {
@@ -53,13 +54,13 @@ function sleep(ms: number) {
 function getDomainGuidance(domain: CourseDomain): string {
   switch (domain) {
     case 'math':
-      return 'MATH: Decompose into definitions, small concrete computational tiles, general theorems, proof mechanisms, and counterexample edge cases. Bridges merge intersecting branches.';
+      return 'MATH: Decompose into definitions, concrete computational tiles, general theorems, proof mechanisms, and counterexample edge cases. Give clusters playful math biome names like "Epsilon Swamp", "Cauchy Cliffs", "Cantor Dust Desert", "Eigenvalue Peak", or "Nullspace Hollow".';
     case 'econ':
-      return 'ECON: Decompose into intuition, causal mechanisms, comparative statics shifts, equilibrium conditions, welfare tradeoffs, and policy shocks. Bridges synthesize multi-market interactions.';
+      return 'ECON: Decompose into intuition, causal mechanisms, comparative statics shifts, equilibrium conditions, and welfare tradeoffs. Give clusters playful econ biome names like "Deadweight Marsh", "Ceteris Paribus Plains", "Stagflation Ridge", or "Elasticity Estuary".';
     case 'finance':
-      return 'FINANCE: Decompose into instrument mechanics, cash-flow timing, valuation formulas, risk sensitivities (duration, convexity, Greeks), arbitrage bounds, and edge cases. Bridges merge multi-factor valuation/risk.';
+      return 'FINANCE: Decompose into instrument mechanics, cash-flow timing, valuation formulas, risk sensitivities, and arbitrage bounds. Give clusters playful finance biome names like "Convexity Cove", "Arbitrage Archipelago", "Duration Dunes", or "Yield Curve Canyon".';
     default:
-      return 'GENERAL: Decompose into mental models, mechanisms, concrete examples, frameworks, edge cases, and synthesis tiles. Bridges merge distinct sub-topics.';
+      return 'GENERAL: Decompose into mental models, mechanisms, concrete examples, frameworks, and synthesis tiles. Give clusters memorable, playful biome names themed to the topic (e.g. "First-Principles Fjord", "Edge-Case Badlands").';
   }
 }
 
@@ -75,7 +76,7 @@ async function callGroqWithFallback(
 
     const payload: Record<string, unknown> = {
       model,
-      temperature: 0.2,
+      temperature: 0.25,
       max_completion_tokens: 5500,
       response_format: { type: 'json_object' },
       messages: [
@@ -107,7 +108,6 @@ async function callGroqWithFallback(
     const detail = errJson?.error?.message || (await response.text());
     lastError = `Groq API error (${response.status}) on ${model}: ${detail}`;
 
-    // Fall back on 429 rate-limit, 404 model-unavailable, or 5xx transient errors
     if (response.status === 429 || response.status === 404 || response.status >= 500) {
       const retryAfterSec = Number(response.headers.get('retry-after'));
       const waitMs =
@@ -128,14 +128,18 @@ async function generateBlueprintFromGroq(
   rawMarkdown: string,
   domain: CourseDomain
 ): Promise<BlueprintPayload> {
-  const systemPrompt = `Curriculum architect for Sandblocks: decompose Markdown into an exhaustive, granular 2D open-exploration tile map divided by a river.
+  const systemPrompt = `Curriculum architect for Sandblocks: decompose Markdown into an exhaustive, granular 2D archipelago & continent exploration map.
 ${getDomainGuidance(domain)}
 
 Rules:
 1. Scale tile count naturally to the exact scope of the Markdown—atomic 2-5 word titles, 1-sentence conceptScope, zero skipped sub-topics.
-2. Start at (gridX: 0, gridY: 0) with 2-4 open branches on the West shore (gridX <= 1).
-3. Reserve column gridX = 2 as a vertical River Channel containing ONLY 1-4 "bridge" tiles (2-3 synthesis levels each) spanning the water at major branch intersections, unlocking East shore synthesis tiles (gridX >= 3).
-4. Every tile must connect orthogonally (|x1-x2| + |y1-y2| === 1) with NO duplicate coordinates.
+2. Assign every tile a whimsical, topic-themed "biomeName" (2-3 words) shared across neighboring tiles in the same sub-topic region.
+3. Mainland vs. River vs. Application Islands:
+   - West Mainland (gridX <= 1): Core theory, definitions, and theorems arranged in 3-4 branching fronts (spanning Y from -4 to +4 so starting hubs can scatter widely).
+   - River Channel (gridX === 2): Reserve column gridX = 2 ONLY for 1-3 "bridge" tiles (2-3 synthesis levels) spanning the river into the East Mainland.
+   - East Mainland (gridX >= 3 and gridX <= 6): Advanced synthesis and multi-concept theorems connected orthogonally to the bridges.
+   - Offshore Application Islands (gridX >= 8): Create 1-2 standalone "island" clusters (2-5 tiles each with "tileType": "island") dedicated to applied case studies, proof drills, or real-world applications, separated from the mainland by open water at gridX = 7, with ONE "bridge" tile at gridX = 7 connecting each island to the mainland!
+4. Every tile within a landmass must connect orthogonally (|x1-x2| + |y1-y2| === 1) with NO duplicate coordinates.
 
 Respond ONLY with valid JSON:
 {
@@ -146,6 +150,7 @@ Respond ONLY with valid JSON:
       "slug": "kebab-slug",
       "title": "Atomic Concept",
       "conceptScope": "1-sentence scope",
+      "biomeName": "Epsilon Swamp",
       "tileType": "standard",
       "gridX": 0,
       "gridY": 0,
@@ -154,7 +159,6 @@ Respond ONLY with valid JSON:
   ]
 }`;
 
-  // Cap input context to ~12,000 chars so prompt tokens stay well below the 8,000 TPM ceiling
   const boundedMarkdown = rawMarkdown.slice(0, 12000);
   return callGroqWithFallback(systemPrompt, boundedMarkdown);
 }
@@ -168,51 +172,116 @@ function sanitizeBlueprintTiles(rawTiles: BlueprintTile[]) {
     [0, -1],
   ];
 
-  const normalized = rawTiles.map((t, idx) => {
+  // Ensure at least one dedicated offshore Application Island cluster exists if the course has >= 8 tiles
+  const hasExplicitIsland = rawTiles.some((t) => t.tileType === 'island' || t.gridX >= 8);
+  const workingTiles = rawTiles.map((t, idx) => {
+    let tileType: BlockTileType =
+      t.tileType === 'bridge'
+        ? 'bridge'
+        : t.tileType === 'island'
+        ? 'island'
+        : 'standard';
     let x = Number(t.gridX) || 0;
     let y = Number(t.gridY) || 0;
-    let tileType: BlockTileType = t.tileType === 'bridge' ? 'bridge' : 'standard';
+
+    if (!hasExplicitIsland && rawTiles.length >= 8 && idx >= rawTiles.length - 3) {
+      const islandOffset = idx - (rawTiles.length - 3);
+      tileType = 'island';
+      x = 8 + (islandOffset % 2);
+      y = Math.floor(islandOffset / 2);
+    }
 
     if (idx === 0) {
       x = 0;
       y = 0;
       tileType = 'standard';
-    } else if (x === 2 && tileType !== 'bridge') {
-      x = 1;
-    } else if (tileType === 'bridge' && x !== 2) {
-      x = 2;
+    } else if (tileType === 'bridge') {
+      // Bridges sit on primary river (x = 2) or island strait (x = 7)
+      x = x >= 5 ? 7 : 2;
+    } else if (tileType === 'island') {
+      if (x < 8) x = 8;
+    } else {
+      // Standard mainland tiles avoid water columns x = 2 and x = 7
+      if (x === 2) x = 1;
+      if (x === 7) x = 6;
+      if (x >= 8) tileType = 'island';
     }
 
     return {
       ...t,
+      biomeName: (t.biomeName || 'Discovery Frontier').trim(),
       gridX: x,
       gridY: y,
       tileType,
     };
   });
 
+  // If there are island tiles at x >= 8, guarantee a connecting bridge at x = 7 and mainland anchor at x = 6
+  const islandTiles = workingTiles.filter((t) => t.tileType === 'island');
+  if (islandTiles.length > 0) {
+    const anchorY = islandTiles[0].gridY;
+    const hasIslandBridge = workingTiles.some(
+      (t) => t.tileType === 'bridge' && t.gridX === 7
+    );
+    if (!hasIslandBridge) {
+      workingTiles.push({
+        slug: 'application-strait-crossing',
+        title: 'Applied Strait Crossing',
+        conceptScope: 'Synthesize core theory before landing on the Application Island.',
+        biomeName: 'Strait of Practice',
+        tileType: 'bridge',
+        gridX: 7,
+        gridY: anchorY,
+        prerequisiteSlugs: [],
+      });
+    }
+  }
+
   const isAdjacentToExisting = (cx: number, cy: number) =>
     dirs.some(([dx, dy]) => usedCoords.has(`${cx + dx},${cy + dy}`));
 
-  return normalized.map((t, idx) => {
+  const sanitized: typeof workingTiles = [];
+
+  for (let idx = 0; idx < workingTiles.length; idx++) {
+    const t = workingTiles[idx];
     if (idx === 0) {
       usedCoords.add('0,0');
-      return { ...t, gridX: 0, gridY: 0, tileType: 'standard' as BlockTileType };
+      sanitized.push({ ...t, gridX: 0, gridY: 0, tileType: 'standard' });
+      continue;
     }
 
     let { gridX: x, gridY: y, tileType } = t;
+
+    // For islands, allow the first island tile to establish its own offshore landmass at (8, y)
+    const isFirstIslandSeed =
+      tileType === 'island' && !sanitized.some((s) => s.tileType === 'island');
+
+    if (isFirstIslandSeed) {
+      x = 8;
+      while (usedCoords.has(`${x},${y}`)) y += 1;
+      usedCoords.add(`${x},${y}`);
+      sanitized.push({ ...t, gridX: x, gridY: y, tileType: 'island' });
+      continue;
+    }
 
     if (usedCoords.has(`${x},${y}`) || !isAdjacentToExisting(x, y)) {
       let found = false;
       for (let radius = 1; radius <= 35 && !found; radius++) {
         for (let dx = -radius; dx <= radius && !found; dx++) {
           for (let dy = -radius; dy <= radius && !found; dy++) {
-            if (dx === 2 && tileType !== 'bridge') continue;
-            if (tileType === 'bridge' && dx !== 2) continue;
+            const candidateX = tileType === 'island' ? 8 + Math.abs(dx % 4) : dx;
+            const candidateY = dy;
 
-            if (!usedCoords.has(`${dx},${dy}`) && isAdjacentToExisting(dx, dy)) {
-              x = dx;
-              y = dy;
+            if (tileType === 'bridge' && candidateX !== 2 && candidateX !== 7) continue;
+            if (tileType === 'standard' && (candidateX === 2 || candidateX >= 7)) continue;
+            if (tileType === 'island' && candidateX < 8) continue;
+
+            if (
+              !usedCoords.has(`${candidateX},${candidateY}`) &&
+              isAdjacentToExisting(candidateX, candidateY)
+            ) {
+              x = candidateX;
+              y = candidateY;
               found = true;
             }
           }
@@ -224,7 +293,7 @@ function sanitizeBlueprintTiles(rawTiles: BlueprintTile[]) {
         for (let radius = 1; radius <= 35 && !found; radius++) {
           for (let dx = -radius; dx <= radius && !found; dx++) {
             for (let dy = -radius; dy <= radius && !found; dy++) {
-              if (dx === 2) continue;
+              if (dx === 2 || dx >= 7) continue;
               if (!usedCoords.has(`${dx},${dy}`) && isAdjacentToExisting(dx, dy)) {
                 x = dx;
                 y = dy;
@@ -237,8 +306,50 @@ function sanitizeBlueprintTiles(rawTiles: BlueprintTile[]) {
     }
 
     usedCoords.add(`${x},${y}`);
-    return { ...t, gridX: x, gridY: y, tileType };
-  });
+    sanitized.push({ ...t, gridX: x, gridY: y, tileType });
+  }
+
+  return sanitized;
+}
+
+/** Selects 3-4 scattered starting hubs across the mainland so exploration begins on multiple fronts */
+function pickScatteredSpawnIds<T extends { gridX: number; gridY: number; tileType?: BlockTileType }>(
+  tiles: T[]
+): Set<string> {
+  const candidates = tiles.filter((t) => t.tileType !== 'bridge' && t.gridX <= 1);
+  const pool = candidates.length >= 3 ? candidates : tiles.filter((t) => t.tileType !== 'bridge');
+  const chosen: T[] = [];
+
+  if (pool.length > 0) {
+    // Always include (0,0) or first foundational tile as Spawn #1
+    const origin = pool.find((t) => t.gridX === 0 && t.gridY === 0) || pool[0];
+    chosen.push(origin);
+  }
+
+  // Greedily pick up to 3 more tiles maximizing Manhattan distance from already chosen spawns
+  const targetSpawns = Math.min(4, Math.max(3, Math.floor(pool.length / 4)));
+  while (chosen.length < targetSpawns && chosen.length < pool.length) {
+    let bestTile: T | null = null;
+    let bestMinDist = -1;
+
+    for (const candidate of pool) {
+      if (chosen.includes(candidate)) continue;
+      const minDist = Math.min(
+        ...chosen.map(
+          (c) => Math.abs(c.gridX - candidate.gridX) + Math.abs(c.gridY - candidate.gridY)
+        )
+      );
+      if (minDist > bestMinDist) {
+        bestMinDist = minDist;
+        bestTile = candidate;
+      }
+    }
+
+    if (!bestTile || bestMinDist < 2) break;
+    chosen.push(bestTile);
+  }
+
+  return new Set(chosen.map((t) => `${t.gridX},${t.gridY}`));
 }
 
 export async function generateCourseFromMarkdown(
@@ -253,6 +364,7 @@ export async function generateCourseFromMarkdown(
 
   const parsed = await generateBlueprintFromGroq(rawMarkdown, domain);
   const sanitizedTiles = sanitizeBlueprintTiles(parsed.tiles || []);
+  const scatteredSpawns = pickScatteredSpawnIds(sanitizedTiles);
 
   const [newCourse] = await db
     .insert(courses)
@@ -264,13 +376,12 @@ export async function generateCourseFromMarkdown(
     })
     .returning();
 
-  const startNeighbors = new Set(['0,0', '1,0', '0,1', '0,-1', '-1,0']);
-
   const rowsToInsert = sanitizedTiles.map((t) => ({
     courseId: newCourse.id,
     slug: t.slug,
     title: t.title,
     conceptScope: t.conceptScope || t.title,
+    biomeName: t.biomeName || 'Discovery Frontier',
     tileType: t.tileType,
     gridX: t.gridX,
     gridY: t.gridY,
@@ -285,7 +396,7 @@ export async function generateCourseFromMarkdown(
       rubricCriteria: [],
       referenceSolution: '',
     },
-    status: startNeighbors.has(`${t.gridX},${t.gridY}`) ? 'revealed' : 'clouded',
+    status: scatteredSpawns.has(`${t.gridX},${t.gridY}`) ? 'revealed' : 'clouded',
   }));
 
   for (let i = 0; i < rowsToInsert.length; i += 100) {
@@ -330,6 +441,7 @@ export async function refreshAllCourses() {
         currentLevel: number;
         masteryScore: number;
         lastFeedback: string | null;
+        lastStudiedAt: Date | null;
         isHydrated: boolean;
         lessonMarkdown: string;
         examples: string[];
@@ -345,6 +457,7 @@ export async function refreshAllCourses() {
         currentLevel: b.currentLevel,
         masteryScore: b.masteryScore,
         lastFeedback: b.lastFeedback,
+        lastStudiedAt: b.lastStudiedAt,
         isHydrated: b.isHydrated,
         lessonMarkdown: b.lessonMarkdown,
         examples: b.examples,
@@ -363,7 +476,7 @@ export async function refreshAllCourses() {
     const sanitizedTiles = sanitizeBlueprintTiles(parsed.tiles || []);
     if (sanitizedTiles.length === 0) continue;
 
-    const startNeighbors = new Set(['0,0', '1,0', '0,1', '0,-1', '-1,0']);
+    const scatteredSpawns = pickScatteredSpawnIds(sanitizedTiles);
 
     const rebuiltRows = sanitizedTiles.map((t) => {
       const match =
@@ -373,12 +486,12 @@ export async function refreshAllCourses() {
       const keepHydration =
         Boolean(match?.isHydrated) &&
         ((t.tileType === 'bridge' && (match?.smallHurdle?.levels?.length ?? 0) <= 3) ||
-          (t.tileType === 'standard' && (match?.smallHurdle?.levels?.length ?? 0) >= 5));
+          (t.tileType !== 'bridge' && (match?.smallHurdle?.levels?.length ?? 0) >= 5));
 
       const status =
         match && match.status !== 'clouded'
           ? match.status
-          : startNeighbors.has(`${t.gridX},${t.gridY}`)
+          : scatteredSpawns.has(`${t.gridX},${t.gridY}`)
           ? 'revealed'
           : 'clouded';
 
@@ -387,6 +500,7 @@ export async function refreshAllCourses() {
         slug: t.slug,
         title: t.title,
         conceptScope: t.conceptScope || t.title,
+        biomeName: t.biomeName || 'Discovery Frontier',
         tileType: t.tileType,
         gridX: t.gridX,
         gridY: t.gridY,
@@ -407,6 +521,7 @@ export async function refreshAllCourses() {
         status,
         masteryScore: match?.masteryScore ?? 0,
         lastFeedback: match?.lastFeedback ?? null,
+        lastStudiedAt: match?.lastStudiedAt ?? null,
       };
     });
 
