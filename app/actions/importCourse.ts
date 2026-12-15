@@ -159,11 +159,11 @@ async function generateBlueprintFromGroq(
 ${getDomainGuidance(domain)}
 
 Rules:
-1. Generate 12 to 22 crisp, high-signal tiles covering all core concepts without exceeding 22 tiles so JSON never truncates. Keep titles 2-4 words and conceptScope 1 plain-English sentence (avoid backslashes in JSON strings).
+1. Generate 14 to 22 crisp, high-signal tiles covering all core concepts without exceeding 22 tiles so JSON never truncates. Keep titles 2-4 words and conceptScope 1 plain-English sentence (avoid backslashes in JSON strings).
 2. Assign every tile a whimsical, topic-themed "biomeName" (2-3 words) shared across neighboring tiles in the same sub-topic region.
 3. Mainland vs. River vs. Application Islands:
-   - West Mainland (gridX <= 1): Core theory, definitions, and theorems arranged in 2-3 branching fronts (spanning Y from -4 to +4 so starting hubs scatter cleanly).
-   - River Channel (gridX === 2): Reserve column gridX = 2 ONLY for 1-3 "bridge" tiles spanning the river into the East Mainland.
+   - West Mainland (gridX <= 1): Core theory, definitions, and theorems arranged in 2-3 branching fronts (spanning Y from -3 to +3 so starting hubs scatter cleanly).
+   - River Channel (gridX === 2): Reserve column gridX = 2 ONLY for 1-2 "bridge" tiles spanning the river into the East Mainland.
    - East Mainland (gridX >= 3 and gridX <= 6): Advanced synthesis and multi-concept theorems connected orthogonally to the bridges.
    - Offshore Application Islands (gridX >= 8): Create 1 standalone "island" cluster (2-4 tiles with "tileType": "island") for applied case studies/proof drills, separated from the mainland by water at gridX = 7, with ONE "bridge" tile at gridX = 7 connecting the island to the East Mainland.
 4. Every tile within a landmass must connect orthogonally (|x1-x2| + |y1-y2| === 1) with NO duplicate coordinates.
@@ -210,7 +210,7 @@ function sanitizeBlueprintTiles(rawTiles: BlueprintTile[]) {
     let x = Number(t.gridX) || 0;
     let y = Number(t.gridY) || 0;
 
-    if (!hasExplicitIsland && rawTiles.length >= 8 && idx >= rawTiles.length - 3) {
+    if (!hasExplicitIsland && rawTiles.length >= 10 && idx >= rawTiles.length - 3) {
       const islandOffset = idx - (rawTiles.length - 3);
       tileType = 'island';
       x = 8 + (islandOffset % 2);
@@ -240,8 +240,42 @@ function sanitizeBlueprintTiles(rawTiles: BlueprintTile[]) {
     };
   });
 
-  // Sort so West mainland (x <= 1) places first, then river bridges (x = 2),
-  // then East mainland (3..6), then strait bridges (x = 7), then islands (x >= 8)
+  // 1. Guarantee a balanced split: if the AI put almost all standard tiles on West (x <= 1),
+  // promote ~38% of them to East Mainland (x = 3..6) and ensure at least 1 River Bridge (x = 2)
+  const standardPool = workingTiles.filter((t, i) => i > 0 && t.tileType === 'standard');
+  const eastCount = standardPool.filter((t) => t.gridX >= 3 && t.gridX <= 6).length;
+
+  if (standardPool.length >= 6 && eastCount < 3) {
+    const promoteCount = Math.max(3, Math.floor(standardPool.length * 0.38));
+    const toPromote = standardPool.slice(-promoteCount);
+    toPromote.forEach((t, idx) => {
+      t.gridX = 3 + (idx % 4);
+      t.gridY = Math.floor(idx / 4) - 1;
+    });
+  }
+
+  const hasRiverBridge = workingTiles.some((t) => t.tileType === 'bridge' && t.gridX === 2);
+  if (!hasRiverBridge && workingTiles.some((t) => t.gridX >= 3 && t.gridX <= 6)) {
+    const candidate = workingTiles.find((t) => t.gridX === 3) || workingTiles[1];
+    if (candidate && workingTiles.length >= 6) {
+      candidate.tileType = 'bridge';
+      candidate.gridX = 2;
+    }
+  }
+
+  const hasStraitBridge = workingTiles.some((t) => t.tileType === 'bridge' && t.gridX === 7);
+  const hasIsland = workingTiles.some((t) => t.tileType === 'island');
+  if (hasIsland && !hasStraitBridge) {
+    const islandCandidate = workingTiles.find((t) => t.tileType === 'island');
+    if (islandCandidate) {
+      islandCandidate.tileType = 'bridge';
+      islandCandidate.gridX = 7;
+    }
+  }
+
+  // Sort strictly by geographic progression:
+  // 0: Origin (0,0) -> 1: West Mainland (x <= 1) -> 2: River Bridges (x = 2)
+  // -> 3: East Mainland (x = 3..6) -> 4: Strait Bridges (x = 7) -> 5: Islands (x >= 8)
   const zoneOrder = (t: (typeof workingTiles)[number]) => {
     if (t.gridX === 0 && t.gridY === 0) return 0;
     if (t.gridX <= 1 && t.tileType === 'standard') return 1;
@@ -252,10 +286,18 @@ function sanitizeBlueprintTiles(rawTiles: BlueprintTile[]) {
   };
   workingTiles.sort((a, b) => zoneOrder(a) - zoneOrder(b));
 
-  const isAdjacentToExisting = (cx: number, cy: number) =>
-    dirs.some(([dx, dy]) => usedCoords.has(`${cx + dx},${cy + dy}`));
-
   const sanitized: typeof workingTiles = [];
+
+  const isAdjacentToInZone = (
+    cx: number,
+    cy: number,
+    zoneFilter: (s: (typeof workingTiles)[number]) => boolean
+  ) =>
+    dirs.some(([dx, dy]) =>
+      sanitized.some(
+        (s) => zoneFilter(s) && s.gridX === cx + dx && s.gridY === cy + dy
+      )
+    );
 
   for (let idx = 0; idx < workingTiles.length; idx++) {
     const t = workingTiles[idx];
@@ -267,13 +309,54 @@ function sanitizeBlueprintTiles(rawTiles: BlueprintTile[]) {
 
     let { gridX: x, gridY: y, tileType } = t;
 
-    // Bridges MUST sit at x = 2 (adjacent to x = 1) or x = 7 (adjacent to x = 6)
+    // ZONE 2 & 4: Bridges at x = 2 or x = 7
     if (tileType === 'bridge') {
-      const anchorX = x === 7 ? 6 : 1;
       const bridgeX = x === 7 ? 7 : 2;
-      const validYs = sanitized
+      const anchorX = bridgeX === 7 ? 6 : 1;
+
+      let validYs = sanitized
         .filter((s) => s.gridX === anchorX && !usedCoords.has(`${bridgeX},${s.gridY}`))
         .map((s) => s.gridY);
+
+      // If West Mainland hasn't reached x = 1 yet for a river bridge, extend a stepping-stone tile to x = 1
+      if (validYs.length === 0 && bridgeX === 2) {
+        if (!usedCoords.has('1,0')) {
+          usedCoords.add('1,0');
+          sanitized.push({
+            slug: 'west-riverbank',
+            title: 'Western Riverbank',
+            conceptScope: 'Consolidate foundational concepts before crossing the river.',
+            biomeName: sanitized[0]?.biomeName || 'Western Shore',
+            tileType: 'standard',
+            gridX: 1,
+            gridY: 0,
+            prerequisiteSlugs: [],
+          });
+        }
+        validYs = [0];
+      }
+
+      // If East Mainland hasn't reached x = 6 yet for a strait bridge, extend stepping-stone tiles across x = 3..6
+      if (validYs.length === 0 && bridgeX === 7) {
+        const eastTiles = sanitized.filter((s) => s.gridX >= 3 && s.gridX <= 5);
+        const seedY = eastTiles[0]?.gridY ?? 0;
+        for (let stepX = 3; stepX <= 6; stepX++) {
+          if (!usedCoords.has(`${stepX},${seedY}`)) {
+            usedCoords.add(`${stepX},${seedY}`);
+            sanitized.push({
+              slug: `east-approach-${stepX}`,
+              title: stepX === 6 ? 'Eastern Harbor' : 'Eastern Frontier',
+              conceptScope: 'Synthesize core concepts along the eastern frontier.',
+              biomeName: eastTiles[0]?.biomeName || 'Eastern Ridge',
+              tileType: 'standard',
+              gridX: stepX,
+              gridY: seedY,
+              prerequisiteSlugs: [],
+            });
+          }
+        }
+        validYs = [seedY];
+      }
 
       if (validYs.length > 0) {
         validYs.sort((a, b) => Math.abs(a - y) - Math.abs(b - y));
@@ -282,13 +365,22 @@ function sanitizeBlueprintTiles(rawTiles: BlueprintTile[]) {
         usedCoords.add(`${x},${y}`);
         sanitized.push({ ...t, gridX: x, gridY: y, tileType: 'bridge' });
         continue;
-      } else {
-        tileType = 'standard';
-        x = anchorX;
       }
     }
 
-    // Islands start directly across the strait bridge at (8, bridgeY)
+    // ZONE 3: First East Mainland tile MUST attach directly to the right of a River Bridge (x = 3, y = bridgeY)
+    const isEastMainland = tileType === 'standard' && x >= 3 && x <= 6;
+    if (isEastMainland && !sanitized.some((s) => s.gridX >= 3 && s.gridX <= 6)) {
+      const riverBridge = sanitized.find((s) => s.tileType === 'bridge' && s.gridX === 2);
+      x = 3;
+      y = riverBridge ? riverBridge.gridY : 0;
+      while (usedCoords.has(`${x},${y}`)) y += 1;
+      usedCoords.add(`${x},${y}`);
+      sanitized.push({ ...t, gridX: x, gridY: y, tileType: 'standard' });
+      continue;
+    }
+
+    // ZONE 5: First Island tile MUST attach directly to the right of the Strait Bridge (x = 8, y = straitBridgeY)
     if (tileType === 'island' && !sanitized.some((s) => s.tileType === 'island')) {
       const straitBridge = sanitized.find((s) => s.tileType === 'bridge' && s.gridX === 7);
       x = 8;
@@ -299,23 +391,42 @@ function sanitizeBlueprintTiles(rawTiles: BlueprintTile[]) {
       continue;
     }
 
-    if (usedCoords.has(`${x},${y}`) || !isAdjacentToExisting(x, y)) {
+    // Zone-constrained spiral placement so East tiles stay in x = 3..6 and West tiles stay in x <= 1
+    const inTargetZone = (cx: number) => {
+      if (tileType === 'island') return cx >= 8;
+      if (isEastMainland) return cx >= 3 && cx <= 6;
+      return cx <= 1;
+    };
+
+    const zoneAdjacencyFilter = (s: (typeof workingTiles)[number]) => {
+      if (tileType === 'island') return s.gridX >= 8;
+      if (isEastMainland) return s.gridX >= 3 && s.gridX <= 6;
+      return s.gridX <= 1;
+    };
+
+    if (
+      !inTargetZone(x) ||
+      usedCoords.has(`${x},${y}`) ||
+      !isAdjacentToInZone(x, y, zoneAdjacencyFilter)
+    ) {
+      const anchorTile =
+        sanitized.find(zoneAdjacencyFilter) || sanitized[sanitized.length - 1];
+      const baseX = anchorTile.gridX;
+      const baseY = anchorTile.gridY;
       let found = false;
-      for (let radius = 1; radius <= 35 && !found; radius++) {
+
+      for (let radius = 1; radius <= 25 && !found; radius++) {
         for (let dx = -radius; dx <= radius && !found; dx++) {
           for (let dy = -radius; dy <= radius && !found; dy++) {
-            const candidateX = tileType === 'island' ? 8 + Math.abs(dx % 4) : dx;
-            const candidateY = dy;
-
-            if (tileType === 'standard' && (candidateX === 2 || candidateX >= 7)) continue;
-            if (tileType === 'island' && candidateX < 8) continue;
-
+            const cx = baseX + dx;
+            const cy = baseY + dy;
+            if (!inTargetZone(cx)) continue;
             if (
-              !usedCoords.has(`${candidateX},${candidateY}`) &&
-              isAdjacentToExisting(candidateX, candidateY)
+              !usedCoords.has(`${cx},${cy}`) &&
+              isAdjacentToInZone(cx, cy, zoneAdjacencyFilter)
             ) {
-              x = candidateX;
-              y = candidateY;
+              x = cx;
+              y = cy;
               found = true;
             }
           }
@@ -323,7 +434,6 @@ function sanitizeBlueprintTiles(rawTiles: BlueprintTile[]) {
       }
     }
 
-    // Enforce strict invariant: only tiles at x = 2 or x = 7 are bridges; strip accidental "Bridge" wording on dry land
     const finalType: BlockTileType =
       x === 2 || x === 7 ? 'bridge' : x >= 8 ? 'island' : 'standard';
     const cleanTitle =
@@ -367,7 +477,6 @@ function pickScatteredSpawnIds<T extends { gridX: number; gridY: number; tileTyp
     hubs.push(origin);
   }
 
-  // Reveal strictly 2-3 scattered starting tiles total (never 3 pairs of 2)
   const targetTotalRevealed = pool.length >= 6 ? 3 : pool.length >= 2 ? 2 : 1;
 
   while (hubs.length < targetTotalRevealed && hubs.length < pool.length) {
@@ -525,22 +634,28 @@ export async function refreshAllCourses() {
         progressByKey.get(t.slug.toLowerCase().trim()) ||
         progressByKey.get(t.title.toLowerCase().trim());
 
+      const requiredLevels = t.tileType === 'bridge' ? 3 : 5;
+      const savedLevel = match?.currentLevel ?? 1;
+
       const keepHydration =
         Boolean(match?.isHydrated) &&
         ((t.tileType === 'bridge' && (match?.smallHurdle?.levels?.length ?? 0) <= 3) ||
           (t.tileType !== 'bridge' && (match?.smallHurdle?.levels?.length ?? 0) >= 5));
 
-      const hasRealProgress =
-        match &&
-        (match.status === 'cleared' ||
-          match.status === 'small_cleared' ||
-          match.status === 'gold' ||
-          match.status === 'mastered' ||
-          match.currentLevel > 1);
+      const isGold = match?.status === 'gold' || match?.status === 'mastered';
+      const isFullyCleared =
+        isGold ||
+        ((match?.status === 'cleared' || match?.status === 'small_cleared') &&
+          savedLevel > requiredLevels) ||
+        savedLevel > requiredLevels;
 
-      const status = hasRealProgress
-        ? match.status
-        : scatteredSpawns.has(`${t.gridX},${t.gridY}`)
+      const isInProgress = !isFullyCleared && savedLevel > 1;
+
+      const status = isGold
+        ? 'gold'
+        : isFullyCleared
+        ? 'cleared'
+        : isInProgress || scatteredSpawns.has(`${t.gridX},${t.gridY}`)
         ? 'revealed'
         : 'clouded';
 
@@ -555,7 +670,7 @@ export async function refreshAllCourses() {
         gridY: t.gridY,
         prerequisiteSlugs: t.prerequisiteSlugs || [],
         isHydrated: keepHydration,
-        currentLevel: match?.currentLevel ?? 1,
+        currentLevel: savedLevel,
         lessonMarkdown: keepHydration ? match!.lessonMarkdown : '',
         examples: keepHydration ? match!.examples : [],
         explainedSimply: keepHydration ? match!.explainedSimply : '',
@@ -575,7 +690,7 @@ export async function refreshAllCourses() {
     });
 
     const clearedCoords = rebuiltRows
-      .filter((r) => r.status === 'cleared' || r.status === 'gold' || r.status === 'mastered')
+      .filter((r) => r.status === 'cleared' || r.status === 'gold')
       .map((r) => [r.gridX, r.gridY]);
 
     for (const row of rebuiltRows) {
