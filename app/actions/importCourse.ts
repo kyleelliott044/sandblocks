@@ -129,7 +129,6 @@ async function callGroqWithFallback(
     const detail = errJson?.error?.message || (await response.text());
     lastError = `Groq API error (${response.status}) on ${model}: ${detail}`;
 
-    // Fall back on 429 rate-limit, 413 payload-too-large, 404 model-unavailable, 400 JSON-gen glitch, or 5xx
     if (
       response.status === 429 ||
       response.status === 413 ||
@@ -163,10 +162,10 @@ Rules:
 1. Generate 12 to 22 crisp, high-signal tiles covering all core concepts without exceeding 22 tiles so JSON never truncates. Keep titles 2-4 words and conceptScope 1 plain-English sentence (avoid backslashes in JSON strings).
 2. Assign every tile a whimsical, topic-themed "biomeName" (2-3 words) shared across neighboring tiles in the same sub-topic region.
 3. Mainland vs. River vs. Application Islands:
-   - West Mainland (gridX <= 1): Core theory, definitions, and theorems arranged in 3-4 branching fronts (spanning Y from -4 to +4 so starting hubs scatter widely).
+   - West Mainland (gridX <= 1): Core theory, definitions, and theorems arranged in 2-3 branching fronts (spanning Y from -4 to +4 so starting hubs scatter cleanly).
    - River Channel (gridX === 2): Reserve column gridX = 2 ONLY for 1-3 "bridge" tiles spanning the river into the East Mainland.
    - East Mainland (gridX >= 3 and gridX <= 6): Advanced synthesis and multi-concept theorems connected orthogonally to the bridges.
-   - Offshore Application Islands (gridX >= 8): Create 1-2 standalone "island" clusters (2-4 tiles each with "tileType": "island") for applied case studies/proof drills, separated from the mainland by water at gridX = 7, with ONE "bridge" tile at gridX = 7 connecting each island to the mainland.
+   - Offshore Application Islands (gridX >= 8): Create 1 standalone "island" cluster (2-4 tiles with "tileType": "island") for applied case studies/proof drills, separated from the mainland by water at gridX = 7, with ONE "bridge" tile at gridX = 7 connecting the island to the East Mainland.
 4. Every tile within a landmass must connect orthogonally (|x1-x2| + |y1-y2| === 1) with NO duplicate coordinates.
 
 Respond ONLY with valid JSON:
@@ -241,25 +240,17 @@ function sanitizeBlueprintTiles(rawTiles: BlueprintTile[]) {
     };
   });
 
-  const islandTiles = workingTiles.filter((t) => t.tileType === 'island');
-  if (islandTiles.length > 0) {
-    const anchorY = islandTiles[0].gridY;
-    const hasIslandBridge = workingTiles.some(
-      (t) => t.tileType === 'bridge' && t.gridX === 7
-    );
-    if (!hasIslandBridge) {
-      workingTiles.push({
-        slug: 'application-strait-crossing',
-        title: 'Applied Strait Crossing',
-        conceptScope: 'Synthesize core theory before landing on the Application Island.',
-        biomeName: 'Strait of Practice',
-        tileType: 'bridge',
-        gridX: 7,
-        gridY: anchorY,
-        prerequisiteSlugs: [],
-      });
-    }
-  }
+  // Sort so West mainland (x <= 1) places first, then river bridges (x = 2),
+  // then East mainland (3..6), then strait bridges (x = 7), then islands (x >= 8)
+  const zoneOrder = (t: (typeof workingTiles)[number]) => {
+    if (t.gridX === 0 && t.gridY === 0) return 0;
+    if (t.gridX <= 1 && t.tileType === 'standard') return 1;
+    if (t.tileType === 'bridge' && t.gridX === 2) return 2;
+    if (t.gridX >= 3 && t.gridX <= 6 && t.tileType === 'standard') return 3;
+    if (t.tileType === 'bridge' && t.gridX === 7) return 4;
+    return 5;
+  };
+  workingTiles.sort((a, b) => zoneOrder(a) - zoneOrder(b));
 
   const isAdjacentToExisting = (cx: number, cy: number) =>
     dirs.some(([dx, dy]) => usedCoords.has(`${cx + dx},${cy + dy}`));
@@ -276,11 +267,32 @@ function sanitizeBlueprintTiles(rawTiles: BlueprintTile[]) {
 
     let { gridX: x, gridY: y, tileType } = t;
 
-    const isFirstIslandSeed =
-      tileType === 'island' && !sanitized.some((s) => s.tileType === 'island');
+    // Bridges MUST sit at x = 2 (adjacent to x = 1) or x = 7 (adjacent to x = 6)
+    if (tileType === 'bridge') {
+      const anchorX = x === 7 ? 6 : 1;
+      const bridgeX = x === 7 ? 7 : 2;
+      const validYs = sanitized
+        .filter((s) => s.gridX === anchorX && !usedCoords.has(`${bridgeX},${s.gridY}`))
+        .map((s) => s.gridY);
 
-    if (isFirstIslandSeed) {
+      if (validYs.length > 0) {
+        validYs.sort((a, b) => Math.abs(a - y) - Math.abs(b - y));
+        x = bridgeX;
+        y = validYs[0];
+        usedCoords.add(`${x},${y}`);
+        sanitized.push({ ...t, gridX: x, gridY: y, tileType: 'bridge' });
+        continue;
+      } else {
+        tileType = 'standard';
+        x = anchorX;
+      }
+    }
+
+    // Islands start directly across the strait bridge at (8, bridgeY)
+    if (tileType === 'island' && !sanitized.some((s) => s.tileType === 'island')) {
+      const straitBridge = sanitized.find((s) => s.tileType === 'bridge' && s.gridX === 7);
       x = 8;
+      y = straitBridge ? straitBridge.gridY : y;
       while (usedCoords.has(`${x},${y}`)) y += 1;
       usedCoords.add(`${x},${y}`);
       sanitized.push({ ...t, gridX: x, gridY: y, tileType: 'island' });
@@ -295,7 +307,6 @@ function sanitizeBlueprintTiles(rawTiles: BlueprintTile[]) {
             const candidateX = tileType === 'island' ? 8 + Math.abs(dx % 4) : dx;
             const candidateY = dy;
 
-            if (tileType === 'bridge' && candidateX !== 2 && candidateX !== 7) continue;
             if (tileType === 'standard' && (candidateX === 2 || candidateX >= 7)) continue;
             if (tileType === 'island' && candidateX < 8) continue;
 
@@ -310,53 +321,61 @@ function sanitizeBlueprintTiles(rawTiles: BlueprintTile[]) {
           }
         }
       }
-
-      if (!found) {
-        tileType = 'standard';
-        for (let radius = 1; radius <= 35 && !found; radius++) {
-          for (let dx = -radius; dx <= radius && !found; dx++) {
-            for (let dy = -radius; dy <= radius && !found; dy++) {
-              if (dx === 2 || dx >= 7) continue;
-              if (!usedCoords.has(`${dx},${dy}`) && isAdjacentToExisting(dx, dy)) {
-                x = dx;
-                y = dy;
-                found = true;
-              }
-            }
-          }
-        }
-      }
     }
 
+    // Enforce strict invariant: only tiles at x = 2 or x = 7 are bridges; strip accidental "Bridge" wording on dry land
+    const finalType: BlockTileType =
+      x === 2 || x === 7 ? 'bridge' : x >= 8 ? 'island' : 'standard';
+    const cleanTitle =
+      finalType !== 'bridge'
+        ? t.title.replace(/\bbridge\b/gi, 'Synthesis').trim()
+        : t.title;
+
     usedCoords.add(`${x},${y}`);
-    sanitized.push({ ...t, gridX: x, gridY: y, tileType });
+    sanitized.push({
+      ...t,
+      title: cleanTitle,
+      gridX: x,
+      gridY: y,
+      tileType: finalType,
+    });
   }
 
   return sanitized;
 }
 
-/** Selects 3-4 scattered starting hubs across the mainland so exploration begins on multiple fronts */
+/**
+ * Picks 2-3 scattered starting hubs strictly on the West Mainland (gridX <= 1, never bridges/islands)
+ * and reveals 1 adjacent West-shore neighbor per hub so every spawn has an immediate connected path.
+ */
 function pickScatteredSpawnIds<T extends { gridX: number; gridY: number; tileType?: BlockTileType }>(
   tiles: T[]
 ): Set<string> {
-  const candidates = tiles.filter((t) => t.tileType !== 'bridge' && t.gridX <= 1);
-  const pool = candidates.length >= 3 ? candidates : tiles.filter((t) => t.tileType !== 'bridge');
-  const chosen: T[] = [];
+  const westMainland = tiles.filter(
+    (t) => t.tileType !== 'bridge' && t.tileType !== 'island' && t.gridX <= 1
+  );
+
+  const pool =
+    westMainland.length > 0
+      ? westMainland
+      : tiles.filter((t) => t.tileType === 'standard' && t.gridX < 7);
+
+  const hubs: T[] = [];
 
   if (pool.length > 0) {
     const origin = pool.find((t) => t.gridX === 0 && t.gridY === 0) || pool[0];
-    chosen.push(origin);
+    hubs.push(origin);
   }
 
-  const targetSpawns = Math.min(4, Math.max(3, Math.floor(pool.length / 4)));
-  while (chosen.length < targetSpawns && chosen.length < pool.length) {
+  const maxHubs = pool.length >= 8 ? 3 : pool.length >= 4 ? 2 : 1;
+  while (hubs.length < maxHubs && hubs.length < pool.length) {
     let bestTile: T | null = null;
     let bestMinDist = -1;
 
     for (const candidate of pool) {
-      if (chosen.includes(candidate)) continue;
+      if (hubs.includes(candidate)) continue;
       const minDist = Math.min(
-        ...chosen.map(
+        ...hubs.map(
           (c) => Math.abs(c.gridX - candidate.gridX) + Math.abs(c.gridY - candidate.gridY)
         )
       );
@@ -366,11 +385,27 @@ function pickScatteredSpawnIds<T extends { gridX: number; gridY: number; tileTyp
       }
     }
 
-    if (!bestTile || bestMinDist < 2) break;
-    chosen.push(bestTile);
+    if (!bestTile || bestMinDist < 3) break;
+    hubs.push(bestTile);
   }
 
-  return new Set(chosen.map((t) => `${t.gridX},${t.gridY}`));
+  const revealedCoords = new Set<string>();
+
+  for (const hub of hubs) {
+    revealedCoords.add(`${hub.gridX},${hub.gridY}`);
+
+    const adjacentPartner = pool.find(
+      (neighbor) =>
+        !revealedCoords.has(`${neighbor.gridX},${neighbor.gridY}`) &&
+        Math.abs(neighbor.gridX - hub.gridX) + Math.abs(neighbor.gridY - hub.gridY) === 1
+    );
+
+    if (adjacentPartner) {
+      revealedCoords.add(`${adjacentPartner.gridX},${adjacentPartner.gridY}`);
+    }
+  }
+
+  return revealedCoords;
 }
 
 export async function generateCourseFromMarkdown(
@@ -509,12 +544,19 @@ export async function refreshAllCourses() {
         ((t.tileType === 'bridge' && (match?.smallHurdle?.levels?.length ?? 0) <= 3) ||
           (t.tileType !== 'bridge' && (match?.smallHurdle?.levels?.length ?? 0) >= 5));
 
-      const status =
-        match && match.status !== 'clouded'
-          ? match.status
-          : scatteredSpawns.has(`${t.gridX},${t.gridY}`)
-          ? 'revealed'
-          : 'clouded';
+      const hasRealProgress =
+        match &&
+        (match.status === 'cleared' ||
+          match.status === 'small_cleared' ||
+          match.status === 'gold' ||
+          match.status === 'mastered' ||
+          match.currentLevel > 1);
+
+      const status = hasRealProgress
+        ? match.status
+        : scatteredSpawns.has(`${t.gridX},${t.gridY}`)
+        ? 'revealed'
+        : 'clouded';
 
       return {
         courseId: course.id,
