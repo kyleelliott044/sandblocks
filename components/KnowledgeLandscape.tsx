@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   Award,
   BookOpen,
@@ -17,9 +18,12 @@ import {
   MapPin,
   Eye,
   EyeOff,
+  Scissors,
+  Loader2,
 } from 'lucide-react';
 import FormattedText from '@/components/FormattedText';
 import { deleteCourse } from '@/app/actions/deleteCourse';
+import { splitBlockInPlace } from '@/app/actions/importCourse';
 
 export type GridBlockItem = {
   id: number;
@@ -146,6 +150,7 @@ export default function KnowledgeLandscape({
   courseId: number;
   initialBlocks: GridBlockItem[];
 }) {
+  const router = useRouter();
   const startingBlock =
     initialBlocks.find((b) => b.status === 'revealed') ||
     initialBlocks.find((b) => b.gridX === 0 && b.gridY === 0) ||
@@ -155,6 +160,8 @@ export default function KnowledgeLandscape({
   const [tileSize, setTileSize] = useState<number>(106);
   const [character, setCharacter] = useState<CharacterId>('knight');
   const [deleting, setDeleting] = useState(false);
+  const [splitting, setSplitting] = useState(false);
+  const [splitError, setSplitError] = useState<string | null>(null);
   const [adminPeek, setAdminPeek] = useState(false);
 
   const boardContainerRef = useRef<HTMLDivElement | null>(null);
@@ -277,6 +284,7 @@ export default function KnowledgeLandscape({
 
   function handleSelectTile(block: GridBlockItem) {
     if (dragMovedRef.current) return;
+    setSplitError(null);
     setSelectedId(block.id);
     setTileSize((prev) => Math.max(prev, FOCUS_ZOOM_SIZE));
   }
@@ -318,10 +326,10 @@ export default function KnowledgeLandscape({
 
   const maxBlockX = Math.max(...xs);
   const hasRiver = maxBlockX >= 2;
-  const hasIslandStrait =
+  const hasIslandOcean =
     initialBlocks.some((b) => b.tileType === 'island') || maxBlockX >= 7;
   const riverColIndex = 2 - minX;
-  const straitColIndex = 7 - minX;
+  const oceanStartColIndex = 7 - minX;
 
   const isGoldStatus = (s: string) => s === 'gold' || s === 'mastered';
   const isClearedStatus = (s: string) => s === 'cleared' || s === 'small_cleared';
@@ -345,6 +353,7 @@ export default function KnowledgeLandscape({
     (b) => isClearedStatus(b.status) || isGoldStatus(b.status)
   ).length;
 
+  // Build organic cloud nodes; leave open river (x = 2) and open ocean around islands (x >= 7 without block) visible
   const fogNodes: {
     key: string;
     left: number;
@@ -363,9 +372,9 @@ export default function KnowledgeLandscape({
         const block = initialBlocks.find((b) => b.gridX === x && b.gridY === y);
         const isRevealedOrBetter = block && block.status !== 'clouded';
         const isOpenRiverWater = hasRiver && x === 2 && !block;
-        const isOpenStraitWater = hasIslandStrait && x === 7 && !block;
+        const isOpenOceanWater = hasIslandOcean && x >= 7 && !block;
 
-        if (!isRevealedOrBetter && !isOpenRiverWater && !isOpenStraitWater) {
+        if (!isRevealedOrBetter && !isOpenRiverWater && !isOpenOceanWater) {
           const jitterX = (seededOffset(x, y, 1) - 0.5) * (tileSize * 0.46);
           const jitterY = (seededOffset(x, y, 2) - 0.5) * (tileSize * 0.46);
           const scale = 1.65 + seededOffset(x, y, 3) * 0.52;
@@ -383,6 +392,20 @@ export default function KnowledgeLandscape({
           });
         }
       }
+    }
+  }
+
+  async function handleSplitActiveBlock() {
+    if (splitting || activeIsBridge) return;
+    setSplitting(true);
+    setSplitError(null);
+    try {
+      await splitBlockInPlace(activeBlock.id);
+      router.refresh();
+    } catch (err: unknown) {
+      setSplitError(err instanceof Error ? err.message : 'Failed to split block.');
+    } finally {
+      setSplitting(false);
     }
   }
 
@@ -587,18 +610,18 @@ export default function KnowledgeLandscape({
                 </div>
               )}
 
-              {/* LAYER 0B: Application Island Strait along gridX = 7 */}
-              {hasIslandStrait && straitColIndex >= 0 && straitColIndex < cols && (
+              {/* LAYER 0B: Full Eastern Ocean Sea across gridX >= 7 so 1-2 tile islands are surrounded by water on all 4 sides */}
+              {hasIslandOcean && oceanStartColIndex >= 0 && oceanStartColIndex < cols && (
                 <div
                   aria-hidden="true"
                   style={{
                     position: 'absolute',
-                    left: `${straitColIndex * pitch - gap / 2}px`,
+                    left: `${oceanStartColIndex * pitch - gap / 2}px`,
                     top: 0,
-                    width: `${tileSize + gap}px`,
+                    width: `${(cols - oceanStartColIndex) * pitch}px`,
                     height: '100%',
                   }}
-                  className="pointer-events-none z-0 overflow-hidden border-x-4 border-teal-800/40 bg-gradient-to-b from-teal-500 via-cyan-700 to-teal-600 shadow-[inset_0_0_24px_rgba(15,118,110,0.55)] transition-all duration-300"
+                  className="pointer-events-none z-0 overflow-hidden rounded-r-xl border-l-4 border-teal-900/40 bg-gradient-to-br from-teal-500 via-cyan-600 to-sky-700 shadow-[inset_0_0_32px_rgba(15,118,110,0.6)] transition-all duration-300"
                 >
                   <svg className="h-full w-full opacity-35" xmlns="http://www.w3.org/2000/svg">
                     <rect width="100%" height="100%" fill="url(#riverWaves)" />
@@ -622,11 +645,12 @@ export default function KnowledgeLandscape({
                       (b) => b.gridX === x && b.gridY === y
                     );
 
-                    if (!block && ((hasRiver && x === 2) || (hasIslandStrait && x === 7))) {
+                    // Empty cells in river (x = 2) or eastern ocean sea (x >= 7) render as open water
+                    if (!block && ((hasRiver && x === 2) || (hasIslandOcean && x >= 7))) {
                       return (
                         <div
                           key={`water-${x},${y}`}
-                          className="flex aspect-square items-center justify-center text-sky-100/50"
+                          className="flex aspect-square items-center justify-center text-sky-100/45"
                         >
                           <Waves className="h-5 w-5" />
                         </div>
@@ -659,7 +683,7 @@ export default function KnowledgeLandscape({
                             isBridge
                               ? 'border-2 border-dashed border-sky-950/60 bg-slate-800/40'
                               : isIsland
-                              ? 'border-2 border-dashed border-teal-700/50 bg-teal-100/50'
+                              ? 'border-2 border-dashed border-teal-200/70 bg-teal-900/35'
                               : 'border border-neutral-300/60 bg-neutral-200/80'
                           }`}
                         />
@@ -722,14 +746,14 @@ export default function KnowledgeLandscape({
                         type="button"
                         onClick={() => handleSelectTile(block)}
                         className={`animate-tile-pop relative flex aspect-square flex-col justify-between rounded-xl border-2 p-2 text-left transition-all duration-300 ${
-                          isActuallyClouded ? 'border-dashed opacity-80' : ''
+                          isActuallyClouded ? 'border-dashed opacity-85' : ''
                         } ${
                           isGold
                             ? 'border-amber-600 bg-gradient-to-br from-amber-300 via-amber-400 to-amber-500 text-neutral-950 shadow-[inset_0_0_0_2px_#fef3c7]'
                             : isCleared
                             ? 'border-red-600 bg-red-50 text-neutral-900 shadow-[0_2px_0_#dc2626]'
                             : isIsland
-                            ? 'border-teal-800 bg-teal-50 text-neutral-950 shadow-[0_3px_0_#0f766e] hover:-translate-y-0.5 hover:border-red-600'
+                            ? 'border-amber-700/80 bg-amber-50 text-neutral-950 shadow-[0_4px_0_#0f766e,0_0_0_3px_rgba(254,243,199,0.55)] hover:-translate-y-0.5 hover:border-red-600'
                             : `border-neutral-900 ${biomePalette.bg} text-neutral-900 shadow-[0_2px_0_#0a0a0a] hover:-translate-y-0.5 hover:border-red-600`
                         } ${isSelected ? 'z-20 scale-[1.07] ring-4 ring-red-600/40' : 'z-10'}`}
                       >
@@ -977,6 +1001,12 @@ export default function KnowledgeLandscape({
         </div>
 
         <div className="mt-6 space-y-3">
+          {splitError && (
+            <div className="rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              {splitError}
+            </div>
+          )}
+
           <a
             href={`/course/${courseId}/block/${activeBlock.id}`}
             className={`flex w-full items-center justify-center gap-2 rounded-xl border-2 py-4 text-sm font-black uppercase tracking-wider text-white shadow-md transition hover:-translate-y-0.5 ${
@@ -994,6 +1024,27 @@ export default function KnowledgeLandscape({
               ? 'Launch Application Tile →'
               : 'Learn Block →'}
           </a>
+
+          {!activeIsBridge && (
+            <button
+              type="button"
+              onClick={handleSplitActiveBlock}
+              disabled={splitting}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-neutral-50 py-3 text-xs font-bold uppercase tracking-wider text-neutral-800 transition hover:border-red-600 hover:bg-white hover:text-red-600 disabled:opacity-50"
+            >
+              {splitting ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-red-600" />
+                  Splitting into 3–4 Sub-Tiles...
+                </>
+              ) : (
+                <>
+                  <Scissors className="h-3.5 w-3.5 text-red-600" />
+                  Split Broad Tile into Sub-Tiles
+                </>
+              )}
+            </button>
+          )}
 
           {canPracticeInfinite && (
             <a
