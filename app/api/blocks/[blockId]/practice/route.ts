@@ -8,7 +8,8 @@ export const dynamic = 'force-dynamic';
 const MODEL_FALLBACK_CHAIN = [
   'openai/gpt-oss-120b',
   'openai/gpt-oss-20b',
-  'llama-3.3-70b-versatile',
+  'llama-3.1-8b-instant',
+  'openai/gpt-oss-20b', // Second pass after cooldown if all buckets were briefly TPM-saturated
 ];
 
 function sleep(ms: number) {
