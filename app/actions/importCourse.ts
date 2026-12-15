@@ -47,6 +47,18 @@ function extractJsonObject(raw: string): string {
   return cleaned.slice(start, end + 1);
 }
 
+function parseSafeBlueprint(raw: string): BlueprintPayload {
+  const slice = extractJsonObject(raw);
+  try {
+    return JSON.parse(slice) as BlueprintPayload;
+  } catch {
+    const repaired = slice
+      .replace(/\\([^"\\/bfnrtu])/g, '\\\\$1')
+      .replace(/[\u0000-\u001F]+/g, ' ');
+    return JSON.parse(repaired) as BlueprintPayload;
+  }
+}
+
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -77,7 +89,7 @@ async function callGroqWithFallback(
     const payload: Record<string, unknown> = {
       model,
       temperature: 0.25,
-      max_completion_tokens: 3800,
+      max_completion_tokens: 4200,
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: systemPrompt },
@@ -101,18 +113,28 @@ async function callGroqWithFallback(
     if (response.ok) {
       const data = await response.json();
       const content = data.choices?.[0]?.message?.content || '';
-      return JSON.parse(extractJsonObject(content)) as BlueprintPayload;
+      return parseSafeBlueprint(content);
     }
 
     const errJson = await response.json().catch(() => null);
+    const failedGen = errJson?.error?.failed_generation;
+    if (typeof failedGen === 'string' && failedGen.includes('"tiles"')) {
+      try {
+        return parseSafeBlueprint(failedGen);
+      } catch {
+        // Fall through to next model if truncated beyond repair
+      }
+    }
+
     const detail = errJson?.error?.message || (await response.text());
     lastError = `Groq API error (${response.status}) on ${model}: ${detail}`;
 
-    // Fall back on 429 rate-limit, 413 payload-too-large, 404 model-unavailable, or 5xx transient errors
+    // Fall back on 429 rate-limit, 413 payload-too-large, 404 model-unavailable, 400 JSON-gen glitch, or 5xx
     if (
       response.status === 429 ||
       response.status === 413 ||
       response.status === 404 ||
+      response.status === 400 ||
       response.status >= 500
     ) {
       const retryAfterSec = Number(response.headers.get('retry-after'));
@@ -134,17 +156,17 @@ async function generateBlueprintFromGroq(
   rawMarkdown: string,
   domain: CourseDomain
 ): Promise<BlueprintPayload> {
-  const systemPrompt = `Curriculum architect for Sandblocks: decompose Markdown into an exhaustive, granular 2D archipelago & continent exploration map.
+  const systemPrompt = `Curriculum architect for Sandblocks: decompose Markdown into a focused 2D archipelago & continent exploration map.
 ${getDomainGuidance(domain)}
 
 Rules:
-1. Scale tile count naturally to the exact scope of the Markdown—atomic 2-5 word titles, 1-sentence conceptScope, zero skipped sub-topics.
+1. Generate 12 to 22 crisp, high-signal tiles covering all core concepts without exceeding 22 tiles so JSON never truncates. Keep titles 2-4 words and conceptScope 1 plain-English sentence (avoid backslashes in JSON strings).
 2. Assign every tile a whimsical, topic-themed "biomeName" (2-3 words) shared across neighboring tiles in the same sub-topic region.
 3. Mainland vs. River vs. Application Islands:
-   - West Mainland (gridX <= 1): Core theory, definitions, and theorems arranged in 3-4 branching fronts (spanning Y from -4 to +4 so starting hubs can scatter widely).
-   - River Channel (gridX === 2): Reserve column gridX = 2 ONLY for 1-3 "bridge" tiles (2-3 synthesis levels) spanning the river into the East Mainland.
+   - West Mainland (gridX <= 1): Core theory, definitions, and theorems arranged in 3-4 branching fronts (spanning Y from -4 to +4 so starting hubs scatter widely).
+   - River Channel (gridX === 2): Reserve column gridX = 2 ONLY for 1-3 "bridge" tiles spanning the river into the East Mainland.
    - East Mainland (gridX >= 3 and gridX <= 6): Advanced synthesis and multi-concept theorems connected orthogonally to the bridges.
-   - Offshore Application Islands (gridX >= 8): Create 1-2 standalone "island" clusters (2-5 tiles each with "tileType": "island") dedicated to applied case studies, proof drills, or real-world applications, separated from the mainland by open water at gridX = 7, with ONE "bridge" tile at gridX = 7 connecting each island to the mainland!
+   - Offshore Application Islands (gridX >= 8): Create 1-2 standalone "island" clusters (2-4 tiles each with "tileType": "island") for applied case studies/proof drills, separated from the mainland by water at gridX = 7, with ONE "bridge" tile at gridX = 7 connecting each island to the mainland.
 4. Every tile within a landmass must connect orthogonally (|x1-x2| + |y1-y2| === 1) with NO duplicate coordinates.
 
 Respond ONLY with valid JSON:
@@ -155,7 +177,7 @@ Respond ONLY with valid JSON:
     {
       "slug": "kebab-slug",
       "title": "Atomic Concept",
-      "conceptScope": "1-sentence scope",
+      "conceptScope": "One plain-English sentence.",
       "biomeName": "Epsilon Swamp",
       "tileType": "standard",
       "gridX": 0,
@@ -165,7 +187,6 @@ Respond ONLY with valid JSON:
   ]
 }`;
 
-  // Keep total prompt + completion reservation around ~6,000 tokens (well under Groq's 8,000 TPM cap)
   const boundedMarkdown = rawMarkdown.slice(0, 7500);
   return callGroqWithFallback(systemPrompt, boundedMarkdown);
 }
@@ -179,7 +200,6 @@ function sanitizeBlueprintTiles(rawTiles: BlueprintTile[]) {
     [0, -1],
   ];
 
-  // Ensure at least one dedicated offshore Application Island cluster exists if the course has >= 8 tiles
   const hasExplicitIsland = rawTiles.some((t) => t.tileType === 'island' || t.gridX >= 8);
   const workingTiles = rawTiles.map((t, idx) => {
     let tileType: BlockTileType =
@@ -203,12 +223,10 @@ function sanitizeBlueprintTiles(rawTiles: BlueprintTile[]) {
       y = 0;
       tileType = 'standard';
     } else if (tileType === 'bridge') {
-      // Bridges sit on primary river (x = 2) or island strait (x = 7)
       x = x >= 5 ? 7 : 2;
     } else if (tileType === 'island') {
       if (x < 8) x = 8;
     } else {
-      // Standard mainland tiles avoid water columns x = 2 and x = 7
       if (x === 2) x = 1;
       if (x === 7) x = 6;
       if (x >= 8) tileType = 'island';
@@ -223,7 +241,6 @@ function sanitizeBlueprintTiles(rawTiles: BlueprintTile[]) {
     };
   });
 
-  // If there are island tiles at x >= 8, guarantee a connecting bridge at x = 7 and mainland anchor at x = 6
   const islandTiles = workingTiles.filter((t) => t.tileType === 'island');
   if (islandTiles.length > 0) {
     const anchorY = islandTiles[0].gridY;
@@ -259,7 +276,6 @@ function sanitizeBlueprintTiles(rawTiles: BlueprintTile[]) {
 
     let { gridX: x, gridY: y, tileType } = t;
 
-    // For islands, allow the first island tile to establish its own offshore landmass at (8, y)
     const isFirstIslandSeed =
       tileType === 'island' && !sanitized.some((s) => s.tileType === 'island');
 
@@ -328,12 +344,10 @@ function pickScatteredSpawnIds<T extends { gridX: number; gridY: number; tileTyp
   const chosen: T[] = [];
 
   if (pool.length > 0) {
-    // Always include (0,0) or first foundational tile as Spawn #1
     const origin = pool.find((t) => t.gridX === 0 && t.gridY === 0) || pool[0];
     chosen.push(origin);
   }
 
-  // Greedily pick up to 3 more tiles maximizing Manhattan distance from already chosen spawns
   const targetSpawns = Math.min(4, Math.max(3, Math.floor(pool.length / 4)));
   while (chosen.length < targetSpawns && chosen.length < pool.length) {
     let bestTile: T | null = null;
