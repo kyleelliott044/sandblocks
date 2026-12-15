@@ -72,7 +72,7 @@ async function callGroqWithFallback(systemPrompt: string, userContent: string) {
     const payload: Record<string, unknown> = {
       model,
       temperature: 0.25,
-      max_completion_tokens: 4500,
+      max_completion_tokens: 4800,
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: systemPrompt },
@@ -161,6 +161,7 @@ export async function POST(
           courseId: block.courseId,
           title: block.title,
           tileType: isBridge ? 'bridge' : 'standard',
+          biomeName: block.biomeName || '',
           gridX: Number(block.gridX),
           gridY: Number(block.gridY),
           currentLevel: Number(block.currentLevel ?? 1),
@@ -225,6 +226,7 @@ Rules:
 - Wrap math in $...$ and double-escape LaTeX backslashes in JSON (e.g. "\\\\alpha", "\\\\frac{a}{b}").
 - For "fill_in_blank" questions, set "placeholder": "Enter exact value or expression..." — NEVER put the answer or an example of the answer in "placeholder".
 - All 4 MCQ options MUST be distinct and mathematically inequivalent (never repeat the same option or put both "$3$" and "$\\\\sqrt{9}$" as separate choices). Always wrap math in options with $...$ (e.g. "$\\\\sqrt{9}$", not "\\\\sqrt{9}").
+- Include a compact "pixelArt" object on every question for a 64x64 red-block pixel diagram (coordinates 0..63; color c: 1=black, 2=crimson red, 3=light rose): { "caption": "2-WORD LABEL", "primitives": [{ "op": "axes" }, { "op": "curve", "points": [[10,48],[32,26],[54,12]], "c": 2 }] } using ops "axes", "rect", "line", "circle", "dot", "bars", or "curve".
 
 Respond ONLY with valid JSON:
 {
@@ -242,7 +244,11 @@ Respond ONLY with valid JSON:
           "prompt": "...",
           "options": ["Option A", "Option B", "Option C", "Option D"],
           "explanation": "...",
-          "correctIndex": 0
+          "correctIndex": 0,
+          "pixelArt": {
+            "caption": "2-WORD LABEL",
+            "primitives": [{ "op": "axes" }, { "op": "dot", "x": 32, "y": 24, "r": 2, "c": 2 }]
+          }
         }
       ]
     }
@@ -314,6 +320,10 @@ Respond ONLY with valid JSON:
                       ? 'Enter exact value or expression...'
                       : undefined,
                     explanation: String(q.explanation || ''),
+                    pixelArt:
+                      q.pixelArt && Array.isArray(q.pixelArt.primitives)
+                        ? q.pixelArt
+                        : undefined,
                   };
                 })
               : [],
@@ -342,6 +352,7 @@ Respond ONLY with valid JSON:
         explainedSimply: String(generated.explainedSimply || ''),
         smallHurdle: safePracticeSet,
         largeHurdle: safeGoldMastery,
+        lastStudiedAt: new Date(),
       })
       .where(eq(blocks.id, bId))
       .returning();
@@ -352,6 +363,7 @@ Respond ONLY with valid JSON:
         courseId: updated.courseId,
         title: updated.title,
         tileType: isBridge ? 'bridge' : 'standard',
+        biomeName: updated.biomeName || '',
         gridX: Number(updated.gridX),
         gridY: Number(updated.gridY),
         currentLevel: Number(updated.currentLevel ?? 1),
