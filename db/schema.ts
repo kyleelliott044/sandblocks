@@ -10,7 +10,21 @@ import {
 } from 'drizzle-orm/pg-core';
 
 export type CourseDomain = 'math' | 'econ' | 'finance' | 'misc';
-export type BlockTileType = 'standard' | 'bridge';
+export type BlockTileType = 'standard' | 'bridge' | 'island';
+
+export type PixelPrimitive =
+  | { op: 'rect'; x: number; y: number; w: number; h: number; c?: 1 | 2 | 3 }
+  | { op: 'line'; x1: number; y1: number; x2: number; y2: number; c?: 1 | 2 | 3 }
+  | { op: 'circle'; cx: number; cy: number; r: number; fill?: boolean; c?: 1 | 2 | 3 }
+  | { op: 'axes'; ox?: number; oy?: number }
+  | { op: 'bars'; values: number[]; c?: 1 | 2 | 3 }
+  | { op: 'curve'; points: [number, number][]; fillUnder?: boolean; c?: 1 | 2 | 3 }
+  | { op: 'dot'; x: number; y: number; r?: number; c?: 1 | 2 | 3 };
+
+export type PixelArtSpec = {
+  caption?: string;
+  primitives: PixelPrimitive[];
+};
 
 export type PracticeQuestion = {
   type: 'mcq' | 'scenario_mcq' | 'true_false' | 'fill_in_blank';
@@ -20,6 +34,7 @@ export type PracticeQuestion = {
   acceptedAnswers?: string[];
   placeholder?: string;
   explanation: string;
+  pixelArt?: PixelArtSpec;
 };
 
 export type LessonLevel = {
@@ -68,6 +83,7 @@ export const blocks = pgTable(
     slug: text('slug').notNull(),
     title: text('title').notNull(),
     conceptScope: text('concept_scope').default('').notNull(),
+    biomeName: text('biome_name').default('').notNull(),
     tileType: text('tile_type').$type<BlockTileType>().default('standard').notNull(),
     gridX: integer('grid_x').notNull(),
     gridY: integer('grid_y').notNull(),
@@ -89,6 +105,7 @@ export const blocks = pgTable(
     status: text('status').default('clouded').notNull(),
     masteryScore: integer('mastery_score').default(0).notNull(),
     lastFeedback: text('last_feedback'),
+    lastStudiedAt: timestamp('last_studied_at'),
   },
   (table) => ({
     coordIdx: uniqueIndex('course_coord_idx').on(table.courseId, table.gridX, table.gridY),
