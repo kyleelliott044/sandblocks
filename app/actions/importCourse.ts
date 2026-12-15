@@ -346,7 +346,7 @@ function sanitizeBlueprintTiles(rawTiles: BlueprintTile[]) {
 
 /**
  * Picks 2-3 scattered starting hubs strictly on the West Mainland (gridX <= 1, never bridges/islands)
- * and reveals 1 adjacent West-shore neighbor per hub so every spawn has an immediate connected path.
+ * so only 2-3 tiles total are revealed at the start of a course.
  */
 function pickScatteredSpawnIds<T extends { gridX: number; gridY: number; tileType?: BlockTileType }>(
   tiles: T[]
@@ -367,8 +367,10 @@ function pickScatteredSpawnIds<T extends { gridX: number; gridY: number; tileTyp
     hubs.push(origin);
   }
 
-  const maxHubs = pool.length >= 8 ? 3 : pool.length >= 4 ? 2 : 1;
-  while (hubs.length < maxHubs && hubs.length < pool.length) {
+  // Reveal strictly 2-3 scattered starting tiles total (never 3 pairs of 2)
+  const targetTotalRevealed = pool.length >= 6 ? 3 : pool.length >= 2 ? 2 : 1;
+
+  while (hubs.length < targetTotalRevealed && hubs.length < pool.length) {
     let bestTile: T | null = null;
     let bestMinDist = -1;
 
@@ -385,27 +387,11 @@ function pickScatteredSpawnIds<T extends { gridX: number; gridY: number; tileTyp
       }
     }
 
-    if (!bestTile || bestMinDist < 3) break;
+    if (!bestTile || bestMinDist < 2) break;
     hubs.push(bestTile);
   }
 
-  const revealedCoords = new Set<string>();
-
-  for (const hub of hubs) {
-    revealedCoords.add(`${hub.gridX},${hub.gridY}`);
-
-    const adjacentPartner = pool.find(
-      (neighbor) =>
-        !revealedCoords.has(`${neighbor.gridX},${neighbor.gridY}`) &&
-        Math.abs(neighbor.gridX - hub.gridX) + Math.abs(neighbor.gridY - hub.gridY) === 1
-    );
-
-    if (adjacentPartner) {
-      revealedCoords.add(`${adjacentPartner.gridX},${adjacentPartner.gridY}`);
-    }
-  }
-
-  return revealedCoords;
+  return new Set(hubs.map((t) => `${t.gridX},${t.gridY}`));
 }
 
 export async function generateCourseFromMarkdown(
