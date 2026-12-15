@@ -15,6 +15,8 @@ import {
   Crosshair,
   Anchor,
   MapPin,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import FormattedText from '@/components/FormattedText';
 import { deleteCourse } from '@/app/actions/deleteCourse';
@@ -153,6 +155,7 @@ export default function KnowledgeLandscape({
   const [tileSize, setTileSize] = useState<number>(106);
   const [character, setCharacter] = useState<CharacterId>('knight');
   const [deleting, setDeleting] = useState(false);
+  const [adminPeek, setAdminPeek] = useState(false);
 
   const boardContainerRef = useRef<HTMLDivElement | null>(null);
   const boardInnerRef = useRef<HTMLDivElement | null>(null);
@@ -238,7 +241,7 @@ export default function KnowledgeLandscape({
     >();
 
     for (const b of initialBlocks) {
-      if (b.status === 'clouded' || !b.biomeName) continue;
+      if ((!adminPeek && b.status === 'clouded') || !b.biomeName) continue;
       const existing = grouped.get(b.biomeName);
       if (!existing) {
         grouped.set(b.biomeName, {
@@ -262,7 +265,7 @@ export default function KnowledgeLandscape({
       topY: (g.minY - minY) * pitch - 16,
       palette: getBiomePalette(g.name),
     }));
-  }, [initialBlocks, minX, minY, pitch, tileSize]);
+  }, [initialBlocks, adminPeek, minX, minY, pitch, tileSize]);
 
   if (!initialBlocks || initialBlocks.length === 0) {
     return (
@@ -323,7 +326,6 @@ export default function KnowledgeLandscape({
   const isGoldStatus = (s: string) => s === 'gold' || s === 'mastered';
   const isClearedStatus = (s: string) => s === 'cleared' || s === 'small_cleared';
 
-  // Single source of truth: a tile is a bridge iff it sits in a water column (x = 2 or x = 7)
   const isBridgeTile = (b: GridBlockItem) =>
     b.tileType === 'bridge' && (b.gridX === 2 || b.gridX === 7);
   const isIslandTile = (b: GridBlockItem) =>
@@ -353,31 +355,33 @@ export default function KnowledgeLandscape({
     isBorder: boolean;
   }[] = [];
 
-  for (let rIdx = 0; rIdx < rows; rIdx++) {
-    const y = minY + rIdx;
-    for (let cIdx = 0; cIdx < cols; cIdx++) {
-      const x = minX + cIdx;
-      const block = initialBlocks.find((b) => b.gridX === x && b.gridY === y);
-      const isRevealedOrBetter = block && block.status !== 'clouded';
-      const isOpenRiverWater = hasRiver && x === 2 && !block;
-      const isOpenStraitWater = hasIslandStrait && x === 7 && !block;
+  if (!adminPeek) {
+    for (let rIdx = 0; rIdx < rows; rIdx++) {
+      const y = minY + rIdx;
+      for (let cIdx = 0; cIdx < cols; cIdx++) {
+        const x = minX + cIdx;
+        const block = initialBlocks.find((b) => b.gridX === x && b.gridY === y);
+        const isRevealedOrBetter = block && block.status !== 'clouded';
+        const isOpenRiverWater = hasRiver && x === 2 && !block;
+        const isOpenStraitWater = hasIslandStrait && x === 7 && !block;
 
-      if (!isRevealedOrBetter && !isOpenRiverWater && !isOpenStraitWater) {
-        const jitterX = (seededOffset(x, y, 1) - 0.5) * (tileSize * 0.46);
-        const jitterY = (seededOffset(x, y, 2) - 0.5) * (tileSize * 0.46);
-        const scale = 1.65 + seededOffset(x, y, 3) * 0.52;
-        const rotation = (seededOffset(x, y, 4) - 0.5) * 24;
-        const delay = seededOffset(x, y, 5) * 4;
+        if (!isRevealedOrBetter && !isOpenRiverWater && !isOpenStraitWater) {
+          const jitterX = (seededOffset(x, y, 1) - 0.5) * (tileSize * 0.46);
+          const jitterY = (seededOffset(x, y, 2) - 0.5) * (tileSize * 0.46);
+          const scale = 1.65 + seededOffset(x, y, 3) * 0.52;
+          const rotation = (seededOffset(x, y, 4) - 0.5) * 24;
+          const delay = seededOffset(x, y, 5) * 4;
 
-        fogNodes.push({
-          key: `fog-${x}-${y}`,
-          left: cIdx * pitch + tileSize / 2 + jitterX,
-          top: rIdx * pitch + tileSize / 2 + jitterY,
-          size: tileSize * scale,
-          rotation,
-          delay,
-          isBorder: !block,
-        });
+          fogNodes.push({
+            key: `fog-${x}-${y}`,
+            left: cIdx * pitch + tileSize / 2 + jitterX,
+            top: rIdx * pitch + tileSize / 2 + jitterY,
+            size: tileSize * scale,
+            rotation,
+            delay,
+            isBorder: !block,
+          });
+        }
       }
     }
   }
@@ -417,6 +421,29 @@ export default function KnowledgeLandscape({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setAdminPeek((p) => !p)}
+              title="Admin Setting: Temporarily lift clouds to inspect the full generated map"
+              className={`flex items-center gap-1.5 rounded-lg border-2 px-2.5 py-1 text-xs font-black uppercase tracking-wider transition ${
+                adminPeek
+                  ? 'border-red-600 bg-red-600 text-white shadow-sm'
+                  : 'border-neutral-900 bg-white text-neutral-900 hover:bg-neutral-100'
+              }`}
+            >
+              {adminPeek ? (
+                <>
+                  <EyeOff className="h-3.5 w-3.5" />
+                  Admin: Hide Fog Off
+                </>
+              ) : (
+                <>
+                  <Eye className="h-3.5 w-3.5 text-red-600" />
+                  Admin: Peek Map
+                </>
+              )}
+            </button>
+
             <button
               type="button"
               onClick={() => panToBlock(activeBlock, tileSize, true)}
@@ -475,6 +502,22 @@ export default function KnowledgeLandscape({
             </button>
           </div>
         </div>
+
+        {/* Admin Peek Banner */}
+        {adminPeek && (
+          <div className="mb-3 flex items-center justify-between rounded-xl border border-red-300 bg-red-50 px-4 py-2 text-xs font-bold text-red-900">
+            <span>
+              Admin Map Preview Active — All clouded tiles are visible for inspection without altering saved progress.
+            </span>
+            <button
+              type="button"
+              onClick={() => setAdminPeek(false)}
+              className="ml-3 shrink-0 underline hover:text-red-600"
+            >
+              Restore Fog
+            </button>
+          </div>
+        )}
 
         {/* Scrollable & Draggable Board */}
         <div className="relative my-auto">
@@ -599,7 +642,8 @@ export default function KnowledgeLandscape({
                       );
                     }
 
-                    const isClouded = block.status === 'clouded';
+                    const isActuallyClouded = block.status === 'clouded';
+                    const isHiddenByFog = isActuallyClouded && !adminPeek;
                     const isGold = isGoldStatus(block.status);
                     const isCleared = isClearedStatus(block.status);
                     const isBridge = isBridgeTile(block);
@@ -607,7 +651,7 @@ export default function KnowledgeLandscape({
                     const isSelected = block.id === activeBlock.id;
                     const biomePalette = getBiomePalette(block.biomeName);
 
-                    if (isClouded) {
+                    if (isHiddenByFog) {
                       return (
                         <div
                           key={block.id}
@@ -633,6 +677,8 @@ export default function KnowledgeLandscape({
                             marginLeft: '-7px',
                           }}
                           className={`animate-tile-pop relative flex aspect-square flex-col justify-between rounded-xl border-[3px] p-2 text-left transition-all duration-300 ${
+                            isActuallyClouded ? 'border-dashed opacity-85' : ''
+                          } ${
                             isGold
                               ? 'border-amber-500 bg-gradient-to-br from-neutral-900 via-amber-950 to-neutral-900 text-amber-200 shadow-[0_6px_0_#d97706,0_10px_18px_rgba(0,0,0,0.45)]'
                               : isCleared
@@ -676,6 +722,8 @@ export default function KnowledgeLandscape({
                         type="button"
                         onClick={() => handleSelectTile(block)}
                         className={`animate-tile-pop relative flex aspect-square flex-col justify-between rounded-xl border-2 p-2 text-left transition-all duration-300 ${
+                          isActuallyClouded ? 'border-dashed opacity-80' : ''
+                        } ${
                           isGold
                             ? 'border-amber-600 bg-gradient-to-br from-amber-300 via-amber-400 to-amber-500 text-neutral-950 shadow-[inset_0_0_0_2px_#fef3c7]'
                             : isCleared
@@ -699,7 +747,13 @@ export default function KnowledgeLandscape({
                               {block.gridX},{block.gridY}
                             </span>
                           )}
-                          {isGold && <Award className="h-3.5 w-3.5 text-amber-950" />}
+                          {isActuallyClouded ? (
+                            <span className="rounded bg-neutral-800 px-1 text-[7px] font-bold uppercase text-white">
+                              Fog
+                            </span>
+                          ) : (
+                            isGold && <Award className="h-3.5 w-3.5 text-amber-950" />
+                          )}
                         </div>
 
                         <span className="line-clamp-3 text-[11px] font-extrabold leading-tight">
@@ -795,7 +849,7 @@ export default function KnowledgeLandscape({
                     ? 'bg-amber-400'
                     : isClearedStatus(b.status)
                     ? 'bg-red-400'
-                    : b.status === 'revealed'
+                    : b.status === 'revealed' || adminPeek
                     ? 'bg-white border border-neutral-900'
                     : 'bg-neutral-400/50';
                 return (
@@ -850,6 +904,12 @@ export default function KnowledgeLandscape({
                 <span className="inline-flex items-center gap-1 rounded-full border border-neutral-300 bg-neutral-100 px-2.5 py-0.5 text-[10px] font-black uppercase text-neutral-900">
                   <MapPin className="h-2.5 w-2.5 text-red-600" />
                   {activeBlock.biomeName}
+                </span>
+              )}
+
+              {activeBlock.status === 'clouded' && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-neutral-800 px-2.5 py-0.5 text-[10px] font-black uppercase text-white">
+                  Clouded (Admin Peek)
                 </span>
               )}
 
