@@ -5,6 +5,17 @@ import { blocks, courses } from '@/db/schema';
 import { and, eq } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 
+const MODEL_FALLBACK_CHAIN = [
+  'openai/gpt-oss-120b',
+  'openai/gpt-oss-20b',
+  'llama-3.1-8b-instant',
+  'openai/gpt-oss-20b',
+];
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function extractJsonObject(raw: string): string {
   const cleaned = raw.replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
   const start = cleaned.indexOf('{');
@@ -15,6 +26,15 @@ function extractJsonObject(raw: string): string {
   return cleaned.slice(start, end + 1);
 }
 
+export async function recordBlockActivity(courseId: number, blockId: number) {
+  await db
+    .update(blocks)
+    .set({ lastStudiedAt: new Date() })
+    .where(and(eq(blocks.id, blockId), eq(blocks.courseId, courseId)));
+
+  revalidatePath('/');
+}
+
 export async function proveBlockUnderstanding(courseId: number, blockId: number) {
   const [block] = await db
     .select()
@@ -23,12 +43,13 @@ export async function proveBlockUnderstanding(courseId: number, blockId: number)
 
   if (!block) throw new Error('Block not found');
 
-  if (block.status !== 'gold' && block.status !== 'mastered') {
-    await db
-      .update(blocks)
-      .set({ status: 'cleared' })
-      .where(eq(blocks.id, blockId));
-  }
+  await db
+    .update(blocks)
+    .set({
+      status: block.status !== 'gold' && block.status !== 'mastered' ? 'cleared' : block.status,
+      lastStudiedAt: new Date(),
+    })
+    .where(eq(blocks.id, blockId));
 
   const neighbors = [
     { x: block.gridX + 1, y: block.gridY },
@@ -54,6 +75,7 @@ export async function proveBlockUnderstanding(courseId: number, blockId: number)
     }
   }
 
+  revalidatePath('/');
   revalidatePath(`/course/${courseId}`);
   revalidatePath(`/course/${courseId}/block/${blockId}`);
   return { success: true };
@@ -81,6 +103,7 @@ export async function advanceBlockLevel(
     .update(blocks)
     .set({
       currentLevel: nextLevel,
+      lastStudiedAt: new Date(),
       status:
         finishedAllLevels && block.status !== 'gold' && block.status !== 'mastered'
           ? 'cleared'
@@ -114,6 +137,7 @@ export async function advanceBlockLevel(
     }
   }
 
+  revalidatePath('/');
   revalidatePath(`/course/${courseId}`);
   revalidatePath(`/course/${courseId}/block/${blockId}`);
   return { nextLevel, unlockedNeighbors: finishedAllLevels, maxLevels };
@@ -157,61 +181,86 @@ Respond with ONLY raw valid JSON (no markdown fences, no commentary):
   "missingGaps": ["string"]
 }`;
 
-  const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
-    },
-    body: JSON.stringify({
-      model: 'openai/gpt-oss-120b',
-      temperature: 0.1,
-      max_completion_tokens: 4096,
-      reasoning_effort: 'low',
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: systemPrompt },
-        {
-          role: 'user',
-          content: JSON.stringify({
-            domain,
-            tileType: block.tileType,
-            conceptTitle: block.title,
-            scenarioPrompt: block.largeHurdle.scenarioPrompt,
-            rubricCriteria: block.largeHurdle.rubricCriteria,
-            referenceSolution: block.largeHurdle.referenceSolution,
-            studentAnswer: userResponse,
-          }),
-        },
-      ],
-    }),
+  const userPayload = JSON.stringify({
+    domain,
+    tileType: block.tileType,
+    conceptTitle: block.title,
+    scenarioPrompt: block.largeHurdle.scenarioPrompt,
+    rubricCriteria: block.largeHurdle.rubricCriteria,
+    referenceSolution: block.largeHurdle.referenceSolution,
+    studentAnswer: userResponse,
   });
 
-  if (!response.ok) {
-    const errJson = await response.json().catch(() => null);
-    const detail = errJson?.error?.message || (await response.text());
-    throw new Error(`Groq evaluation failed (${response.status}): ${detail}`);
-  }
-
-  const data = await response.json();
-  const content = data.choices?.[0]?.message?.content || '';
-  const result: {
+  let parsedResult: {
     passed: boolean;
     score: number;
     feedback: string;
     missingGaps: string[];
-  } = JSON.parse(extractJsonObject(content));
+  } | null = null;
+  let lastError = 'Groq evaluation failed.';
+
+  for (let i = 0; i < MODEL_FALLBACK_CHAIN.length; i++) {
+    const model = MODEL_FALLBACK_CHAIN[i];
+    const isGptOss = model.startsWith('openai/gpt-oss');
+
+    const payload: Record<string, unknown> = {
+      model,
+      temperature: 0.1,
+      max_completion_tokens: 2048,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPayload },
+      ],
+    };
+    if (isGptOss) {
+      payload.reasoning_effort = 'low';
+    }
+
+    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (response.ok) {
+      const data = await response.json();
+      const content = data.choices?.[0]?.message?.content || '';
+      parsedResult = JSON.parse(extractJsonObject(content));
+      break;
+    }
+
+    const errJson = await response.json().catch(() => null);
+    const detail = errJson?.error?.message || (await response.text());
+    lastError = `Groq evaluation failed (${response.status}) on ${model}: ${detail}`;
+
+    if (response.status === 429 || response.status === 404 || response.status >= 500) {
+      await sleep(600 * (i + 1));
+      continue;
+    }
+
+    throw new Error(lastError);
+  }
+
+  if (!parsedResult) {
+    throw new Error(lastError);
+  }
 
   await db
     .update(blocks)
     .set({
-      status: result.passed ? 'gold' : block.status,
-      masteryScore: Math.max(block.masteryScore, result.score || 0),
-      lastFeedback: result.feedback,
+      status: parsedResult.passed ? 'gold' : block.status,
+      masteryScore: Math.max(block.masteryScore, parsedResult.score || 0),
+      lastFeedback: parsedResult.feedback,
+      lastStudiedAt: new Date(),
     })
     .where(eq(blocks.id, blockId));
 
+  revalidatePath('/');
   revalidatePath(`/course/${courseId}`);
   revalidatePath(`/course/${courseId}/block/${blockId}`);
-  return result;
+  return parsedResult;
 }
