@@ -120,8 +120,9 @@ export default function BlockStudyClient({
   const [block, setBlock] = useState<HydratedBlockData>(initialBlock);
   const [hydrating, setHydrating] = useState<boolean>(initialNeedsHydration);
   const [hydrateError, setHydrateError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  const isBridge = block.tileType === 'bridge' || block.gridX === 2;
+  const isBridge = block.tileType === 'bridge' || block.gridX === 2 || block.gridX === 7;
   const loadedLevels = block.smallHurdle?.levels ?? [];
   const totalLevels = loadedLevels.length > 0 ? loadedLevels.length : isBridge ? 3 : 5;
 
@@ -168,7 +169,7 @@ export default function BlockStudyClient({
   } | null>(null);
 
   useEffect(() => {
-    void recordBlockActivity(initialBlock.courseId, initialBlock.id);
+    void recordBlockActivity(initialBlock.courseId, initialBlock.id).catch(() => {});
   }, [initialBlock.courseId, initialBlock.id]);
 
   async function fetchInfinitePracticeBatch(
@@ -209,8 +210,15 @@ export default function BlockStudyClient({
     }
   }
 
+  // Trigger hydration if needed OR if existing level questions are empty/incomplete (< 3 questions)
+  const needsRehydrate =
+    initialNeedsHydration ||
+    !initialBlock.smallHurdle?.levels ||
+    initialBlock.smallHurdle.levels.length === 0 ||
+    (initialBlock.smallHurdle.levels[0]?.questions?.length ?? 0) < 3;
+
   useEffect(() => {
-    if (!initialNeedsHydration) return;
+    if (!needsRehydrate) return;
     let cancelled = false;
 
     async function runHydration() {
@@ -263,13 +271,15 @@ export default function BlockStudyClient({
     return () => {
       cancelled = true;
     };
-  }, [initialBlock.id, initialNeedsHydration, wantsPracticeOnLoad, isBridge]);
+  }, [initialBlock.id, needsRehydrate, wantsPracticeOnLoad, isBridge]);
 
   const levels = block.smallHurdle?.levels ?? [];
   const refSheet = block.smallHurdle?.referenceSheet;
   const effectiveTotalLevels = levels.length > 0 ? levels.length : isBridge ? 3 : 5;
   const currentLevelObj =
-    levels.find((l) => l.levelNumber === activeLevelNum) || levels[0];
+    levels.find((l) => Number(l.levelNumber) === activeLevelNum) ||
+    levels[activeLevelNum - 1] ||
+    levels[0];
   const unlockedUpTo = Number(block.currentLevel ?? 1);
   const allLevelsDone =
     unlockedUpTo > effectiveTotalLevels ||
@@ -297,7 +307,6 @@ export default function BlockStudyClient({
     [activeLevelNum, effectiveTotalLevels]
   );
 
-  /** Generates a brand-new Twin Problem in the background with an 8s timeout so UI never stalls */
   const enqueueTwinProblem = useCallback(
     async (
       missedQ: PracticeQuestion,
@@ -349,7 +358,10 @@ export default function BlockStudyClient({
   );
 
   function startRoundQuiz() {
-    const qs = currentLevelObj?.questions ?? [];
+    setActionError(null);
+    const qs = Array.isArray(currentLevelObj?.questions)
+      ? [...currentLevelObj.questions]
+      : [];
     setQuestionQueue(qs);
     setQueueIdx(0);
     setSelectedOption(null);
@@ -398,8 +410,8 @@ export default function BlockStudyClient({
 
   const handleNextQuestion = useCallback(async () => {
     if (savingProgress || replacingQuestion) return;
+    setActionError(null);
 
-    // Allow immediate advance to Question 2+ even if a Twin Problem is still generating for the end of the round
     if (queueIdx + 1 < questionQueue.length) {
       setQueueIdx((i) => i + 1);
       setSelectedOption(null);
@@ -409,7 +421,6 @@ export default function BlockStudyClient({
       return;
     }
 
-    // Only wait at the very end of the queue if a twin problem is still being appended
     if (queuingTwin) return;
 
     setSavingProgress(true);
@@ -426,6 +437,12 @@ export default function BlockStudyClient({
         status: res.unlockedNeighbors && prev.status !== 'gold' ? 'cleared' : prev.status,
       }));
       setPhase('round_complete');
+    } catch (err: unknown) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to save level progress. Please try again.'
+      );
     } finally {
       setSavingProgress(false);
     }
@@ -783,6 +800,12 @@ export default function BlockStudyClient({
       <div className="mx-auto grid max-w-6xl gap-8 px-4 py-8 sm:px-6 lg:grid-cols-12">
         {/* LEFT COLUMN (7 cols) */}
         <div className="lg:col-span-7">
+          {actionError && (
+            <div className="mb-4 border-2 border-red-600 bg-red-50 p-3 text-xs font-bold text-red-900">
+              Error: {actionError}
+            </div>
+          )}
+
           <div className="mb-5">
             <div className="flex flex-wrap items-center gap-2 text-xs font-black uppercase tracking-wider text-red-600">
               {isBridge ? (
