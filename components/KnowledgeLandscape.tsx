@@ -68,6 +68,71 @@ function getBiomePalette(biomeName?: string) {
   return BIOME_PALETTES[hash % BIOME_PALETTES.length];
 }
 
+/** Compact top-right segmented level progress graphic (3 bars for bridges, 5 for standard/atoll tiles) */
+function TileLevelBars({
+  currentLevel = 1,
+  totalLevels,
+  isGold,
+  isCleared,
+  isBridge = false,
+}: {
+  currentLevel?: number;
+  totalLevels: number;
+  isGold: boolean;
+  isCleared: boolean;
+  isBridge?: boolean;
+}) {
+  const safeLevel = Math.max(1, Number(currentLevel || 1));
+  const completedCount =
+    isGold || isCleared || safeLevel > totalLevels
+      ? totalLevels
+      : Math.min(totalLevels, safeLevel - 1);
+  const activeIdx =
+    isGold || isCleared || safeLevel > totalLevels ? -1 : safeLevel - 1;
+
+  return (
+    <div
+      className="flex shrink-0 items-center gap-[2px]"
+      title={
+        isGold
+          ? `Gold Mastered (${totalLevels}/${totalLevels})`
+          : isCleared || safeLevel > totalLevels
+          ? `Completed (${totalLevels}/${totalLevels})`
+          : `Level ${safeLevel} of ${totalLevels}`
+      }
+      aria-label={`Level ${Math.min(safeLevel, totalLevels)} of ${totalLevels}`}
+    >
+      {Array.from({ length: totalLevels }).map((_, idx) => {
+        const done = idx < completedCount;
+        const isCurrent = idx === activeIdx;
+
+        let barStyle = isBridge
+          ? 'bg-slate-700 border-slate-500/60'
+          : 'bg-neutral-300/70 border-neutral-400/50';
+
+        if (isGold) {
+          barStyle = 'bg-amber-950 border-amber-950';
+        } else if (done) {
+          barStyle = isBridge
+            ? 'bg-red-500 border-red-400'
+            : 'bg-red-600 border-red-700';
+        } else if (isCurrent) {
+          barStyle = isBridge
+            ? 'bg-amber-300 border-amber-200'
+            : 'bg-red-300 border-red-600';
+        }
+
+        return (
+          <span
+            key={idx}
+            className={`h-2.5 w-[3.5px] rounded-[1px] border transition-colors ${barStyle}`}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
 function BoardCharacter({ type }: { type: CharacterId }) {
   return (
     <div
@@ -352,8 +417,6 @@ export default function KnowledgeLandscape({
     (b) => isClearedStatus(b.status) || isGoldStatus(b.status)
   ).length;
 
-  // Build organic cloud nodes ONLY over clouded tiles and their immediate 1-cell coastal haze
-  // so the open ocean between islands remains crisp blue water!
   const fogNodes: {
     key: string;
     left: number;
@@ -370,7 +433,6 @@ export default function KnowledgeLandscape({
 
     for (const cb of cloudedCoords) {
       fogCellSet.add(`${cb.gridX},${cb.gridY}`);
-      // Add subtle cloud fringe onto immediately adjacent empty water cells
       for (const [dx, dy] of [
         [1, 0],
         [-1, 0],
@@ -609,7 +671,7 @@ export default function KnowledgeLandscape({
                 height: `${rows * pitch - gap}px`,
               }}
             >
-              {/* LAYER 1: Underlying Archipelago Grid (All empty cells are ocean water) */}
+              {/* LAYER 1: Underlying Archipelago Grid */}
               <div
                 className="relative z-10 grid transition-all duration-300 ease-out"
                 style={{
@@ -623,7 +685,6 @@ export default function KnowledgeLandscape({
                     const x = minX + cIdx;
                     const block = blockByCoord.get(`${x},${y}`);
 
-                    // Empty grid cell = open ocean water with subtle wave ripple
                     if (!block) {
                       const showRipple = (x + y) % 3 === 0;
                       return (
@@ -655,7 +716,6 @@ export default function KnowledgeLandscape({
                     }
 
                     if (isBridge) {
-                      // Detect whether bridge spans North-South (vertical) or East-West (horizontal)
                       const hasNorthOrSouth =
                         blockByCoord.has(`${x},${y - 1}`) ||
                         blockByCoord.has(`${x},${y + 1}`);
@@ -684,7 +744,6 @@ export default function KnowledgeLandscape({
                               : 'border-amber-400 bg-slate-900 text-white shadow-[0_6px_0_#b45309,0_12px_20px_rgba(3,105,161,0.55)] hover:-translate-y-0.5 hover:border-red-500'
                           } ${isSelected ? 'z-20 scale-[1.08] ring-4 ring-red-500/70' : 'z-10'}`}
                         >
-                          {/* Timber bridge pilings oriented to match crossing axis */}
                           {isVerticalBridge ? (
                             <>
                               <span
@@ -714,11 +773,16 @@ export default function KnowledgeLandscape({
                               <Shield className="h-2.5 w-2.5" />
                               Bridge
                             </span>
-                            {isGold ? (
-                              <Award className="h-3.5 w-3.5 text-amber-400" />
-                            ) : (
-                              <span className="text-[8px] font-black text-amber-300">2–3 LV</span>
-                            )}
+                            <div className="flex items-center gap-1">
+                              {isGold && <Award className="h-3 w-3 text-amber-400" />}
+                              <TileLevelBars
+                                currentLevel={block.currentLevel}
+                                totalLevels={3}
+                                isGold={isGold}
+                                isCleared={isCleared}
+                                isBridge
+                              />
+                            </div>
                           </div>
 
                           <span className="line-clamp-3 text-[11px] font-black leading-tight tracking-tight">
@@ -747,7 +811,7 @@ export default function KnowledgeLandscape({
                             : `border-neutral-900 ${biomePalette.bg} text-neutral-900 shadow-[0_4px_0_#0a0a0a,0_0_0_4px_rgba(224,242,254,0.55)] hover:-translate-y-0.5 hover:border-red-600`
                         } ${isSelected ? 'z-20 scale-[1.07] ring-4 ring-red-500/70' : 'z-10'}`}
                       >
-                        <div className="flex w-full items-center justify-between">
+                        <div className="flex w-full items-center justify-between gap-1">
                           {isIsland ? (
                             <span className="inline-flex items-center gap-0.5 rounded bg-teal-800 px-1 py-0.2 text-[8px] font-black uppercase text-white">
                               <Anchor className="h-2 w-2" /> Atoll
@@ -761,13 +825,22 @@ export default function KnowledgeLandscape({
                               {block.gridX},{block.gridY}
                             </span>
                           )}
-                          {isActuallyClouded ? (
-                            <span className="rounded bg-neutral-800 px-1 text-[7px] font-bold uppercase text-white">
-                              Fog
-                            </span>
-                          ) : (
-                            isGold && <Award className="h-3.5 w-3.5 text-amber-950" />
-                          )}
+
+                          <div className="flex items-center gap-1">
+                            {isActuallyClouded ? (
+                              <span className="rounded bg-neutral-800 px-1 text-[7px] font-bold uppercase text-white">
+                                Fog
+                              </span>
+                            ) : (
+                              isGold && <Award className="h-3 w-3 text-amber-950" />
+                            )}
+                            <TileLevelBars
+                              currentLevel={block.currentLevel}
+                              totalLevels={5}
+                              isGold={isGold}
+                              isCleared={isCleared}
+                            />
+                          </div>
                         </div>
 
                         <span className="line-clamp-3 text-[11px] font-extrabold leading-tight">
@@ -965,7 +1038,11 @@ export default function KnowledgeLandscape({
           <div className="space-y-2 text-xs text-neutral-600">
             <div className="flex items-center justify-between border-b border-neutral-200 py-2">
               <span className="font-bold text-neutral-800">Step 1: Inductive Progression</span>
-              <span>{activeIsBridge ? '2–3 Synthesis Levels' : '5 Progressive Levels'}</span>
+              <span>
+                {canPracticeInfinite
+                  ? `Completed (${requiredLevelsForActive}/${requiredLevelsForActive})`
+                  : `Level ${Math.min(activeBlock.currentLevel ?? 1, requiredLevelsForActive)} of ${requiredLevelsForActive}`}
+              </span>
             </div>
             <div className="flex items-center justify-between border-b border-neutral-200 py-2">
               <span className="font-bold text-neutral-800">Step 2: Clear Frontier</span>
