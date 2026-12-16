@@ -29,7 +29,15 @@ export default function EditCourseMarkdownDrawer({
 
   const headingCount = (markdown.match(/^#{1,4}\s+.+/gm) || []).length;
   const wordCount = markdown.trim() ? markdown.trim().split(/\s+/).length : 0;
-  const willUseTwoWaves = headingCount >= 16 || wordCount >= 750;
+  const estimatedWaves = Math.min(
+    6,
+    Math.max(
+      headingCount >= 18 || wordCount >= 800 ? 2 : 1,
+      Math.ceil(markdown.trim().length / 4600)
+    )
+  );
+  const estimatedMinTiles = Math.max(12, Math.max(headingCount, estimatedWaves * 14));
+  const estimatedMaxTiles = Math.max(estimatedMinTiles + 6, estimatedWaves * 18);
 
   async function handleAutoExpandSections() {
     if (expandingText || !markdown.trim()) return;
@@ -109,12 +117,14 @@ export default function EditCourseMarkdownDrawer({
                   </span>
                   <span
                     className={`rounded-full px-2.5 py-1 ${
-                      willUseTwoWaves
+                      estimatedWaves > 1
                         ? 'bg-amber-100 text-amber-900'
                         : 'bg-emerald-100 text-emerald-900'
                     }`}
                   >
-                    {willUseTwoWaves ? '2-Wave Map (~30–38 Tiles)' : '1-Wave Map (~14–22 Tiles)'}
+                    {estimatedWaves > 1
+                      ? `${estimatedWaves}-Wave Archipelago (~${estimatedMinTiles}–${estimatedMaxTiles} Tiles)`
+                      : '1-Wave Archipelago (~14–20 Tiles)'}
                   </span>
                 </div>
 
