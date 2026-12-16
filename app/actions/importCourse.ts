@@ -66,13 +66,13 @@ function sleep(ms: number) {
 function getDomainGuidance(domain: CourseDomain): string {
   switch (domain) {
     case 'math':
-      return 'MATH: Decompose into definitions, concrete computational tiles, general theorems, proof mechanisms, and counterexample edge cases. Give clusters playful math biome names like "Epsilon Swamp", "Cauchy Cliffs", "Cantor Dust Desert", "Eigenvalue Peak", or "Nullspace Hollow".';
+      return 'MATH: Decompose into definitions, concrete computational tiles, general theorems, proof mechanisms, and counterexample edge cases. Give clusters playful math biome names like "Epsilon Atoll", "Cauchy Cliffs", "Cantor Dust Cay", "Eigenvalue Peak", or "Nullspace Hollow".';
     case 'econ':
-      return 'ECON: Decompose into intuition, causal mechanisms, comparative statics shifts, equilibrium conditions, and welfare tradeoffs. Give clusters playful econ biome names like "Deadweight Marsh", "Ceteris Paribus Plains", "Stagflation Ridge", or "Elasticity Estuary".';
+      return 'ECON: Decompose into intuition, causal mechanisms, comparative statics shifts, equilibrium conditions, and welfare tradeoffs. Give clusters playful econ biome names like "Deadweight Shoals", "Ceteris Paribus Keys", "Stagflation Ridge", or "Elasticity Estuary".';
     case 'finance':
-      return 'FINANCE: Decompose into instrument mechanics, cash-flow timing, valuation formulas, risk sensitivities, and arbitrage bounds. Give clusters playful finance biome names like "Convexity Cove", "Arbitrage Archipelago", "Duration Dunes", or "Yield Curve Canyon".';
+      return 'FINANCE: Decompose into instrument mechanics, cash-flow timing, valuation formulas, risk sensitivities, and arbitrage bounds. Give clusters playful finance biome names like "Convexity Cove", "Arbitrage Archipelago", "Duration Dunes", or "Yield Curve Cay".';
     default:
-      return 'GENERAL: Decompose into mental models, mechanisms, concrete examples, frameworks, and synthesis tiles. Give clusters memorable, playful biome names themed to the topic (e.g. "First-Principles Fjord", "Edge-Case Badlands").';
+      return 'GENERAL: Decompose into mental models, mechanisms, concrete examples, frameworks, and synthesis tiles. Give clusters memorable, playful biome names themed to the topic (e.g. "First-Principles Fjord", "Edge-Case Atoll").';
   }
 }
 
@@ -89,7 +89,7 @@ async function callGroqJson<T>(
 
     const payload: Record<string, unknown> = {
       model,
-      temperature: 0.25,
+      temperature: 0.35,
       max_completion_tokens: maxTokens,
       response_format: { type: 'json_object' },
       messages: [
@@ -123,7 +123,7 @@ async function callGroqJson<T>(
       try {
         return parseSafeJson<T>(failedGen);
       } catch {
-        // Fall through to next model if truncated beyond repair
+        // Fall through
       }
     }
 
@@ -152,7 +152,6 @@ async function callGroqJson<T>(
   throw new Error(lastError);
 }
 
-/** Measures heading + word density to decide whether a course needs 1 pass (~12-22 tiles) or 2 waves (~28-38 tiles) */
 function estimateCourseScale(rawMarkdown: string) {
   const headings = (rawMarkdown.match(/^#{1,4}\s+.+/gm) || []).length;
   const words = rawMarkdown.trim().split(/\s+/).filter(Boolean).length;
@@ -164,18 +163,17 @@ async function generateSinglePassBlueprint(
   rawMarkdown: string,
   domain: CourseDomain
 ): Promise<BlueprintPayload> {
-  const systemPrompt = `Curriculum architect for Sandblocks: decompose Markdown into a focused 2D archipelago & continent exploration map.
+  const systemPrompt = `Curriculum architect for Sandblocks: decompose Markdown into an organic multi-island ocean archipelago where every empty cell is sea water.
 ${getDomainGuidance(domain)}
 
 Rules:
-1. Create 1 tile per distinct atomic concept/heading (12 to 22 tiles total so JSON never truncates). Keep titles 2-4 words and conceptScope 1 plain-English sentence (no backslashes in JSON strings).
-2. Assign every tile a whimsical, topic-themed "biomeName" (2-3 words) shared across neighboring tiles in the same sub-topic region.
-3. Mainland vs. River vs. 1-2 Tile Application Islands:
-   - West Mainland (gridX <= 1): Core theory, definitions, and theorems arranged in 2-3 branching fronts (Y from -3 to +3).
-   - River Channel (gridX === 2): Reserve column gridX = 2 ONLY for 1-2 "bridge" tiles spanning into the East Mainland.
-   - East Mainland (gridX >= 3 and gridX <= 6): Advanced synthesis and multi-concept theorems connected orthogonally to the bridges.
-   - Offshore Application Islands (gridX >= 8): Create 1-2 tiny standalone "island" clusters (strictly 1-2 tiles each with "tileType": "island") for applied case studies/proof drills, separated from the mainland by ocean at gridX = 7, with ONE "bridge" tile at gridX = 7 entering each island.
-4. Every tile within a landmass must connect orthogonally (|x1-x2| + |y1-y2| === 1) with NO duplicate coordinates.
+1. Create 1 tile per distinct atomic concept/heading (12 to 22 tiles total). Keep titles 2-4 words and conceptScope 1 plain-English sentence (no backslashes in JSON strings).
+2. Group tiles into 3 to 4 distinct islands separated by open ocean water, connected by single-tile "bridge" crossings (either East-West or North-South):
+   - Starter Island (4-6 "standard" tiles around (0,0)): Core foundations & definitions.
+   - Central Island (5-8 "standard" tiles): Core theorems, mechanisms & synthesis, linked to the Starter Island via 1 "bridge" tile.
+   - Northern/Southern Reef Island (3-5 "standard" tiles): Edge cases & extensions, linked via 1 "bridge" tile.
+   - 1-2 Offshore Application Atolls (1-2 "island" tiles each): Applied case studies/proof drills surrounded by open water, each entered via 1 "bridge" tile.
+3. Assign every island/region a whimsical "biomeName" (2-3 words).
 
 Respond ONLY with valid JSON:
 {
@@ -186,7 +184,7 @@ Respond ONLY with valid JSON:
       "slug": "kebab-slug",
       "title": "Atomic Concept",
       "conceptScope": "One plain-English sentence.",
-      "biomeName": "Epsilon Swamp",
+      "biomeName": "Epsilon Atoll",
       "tileType": "standard",
       "gridX": 0,
       "gridY": 0,
@@ -202,13 +200,13 @@ async function generateMultiWaveBlueprint(
   rawMarkdown: string,
   domain: CourseDomain
 ): Promise<BlueprintPayload> {
-  const wave1Prompt = `Curriculum architect for Sandblocks (WAVE 1 of 2 — Core Mainland): decompose the foundational and intermediate concepts of this dense Markdown into 16 to 20 granular atomic tiles.
+  const wave1Prompt = `Curriculum architect for Sandblocks (WAVE 1 of 2 — Core Archipelago): decompose the foundational and intermediate concepts of this dense Markdown into 16 to 20 granular atomic tiles.
 ${getDomainGuidance(domain)}
 
 Rules:
 1. Keep titles 2-4 words and conceptScope 1 plain-English sentence (no backslashes in JSON strings).
-2. Assign every tile a whimsical, topic-themed "biomeName" (2-3 words).
-3. Place core theory on West Mainland (gridX <= 1, Y from -4 to +4), 2 River Bridges at gridX = 2, and synthesis topics on East Mainland (gridX = 3..6). Do NOT generate islands (gridX >= 8) in Wave 1.
+2. Assign every cluster a whimsical "biomeName" (2-3 words).
+3. Use "standard" for mainland/island tiles and "bridge" for 2 inter-island sea crossings.
 
 Respond ONLY with valid JSON:
 {
@@ -219,7 +217,7 @@ Respond ONLY with valid JSON:
       "slug": "kebab-slug",
       "title": "Atomic Concept",
       "conceptScope": "One plain-English sentence.",
-      "biomeName": "Epsilon Swamp",
+      "biomeName": "Epsilon Atoll",
       "tileType": "standard",
       "gridX": 0,
       "gridY": 0,
@@ -237,12 +235,12 @@ Respond ONLY with valid JSON:
 
   await sleep(1100);
 
-  const wave2Prompt = `Curriculum architect for Sandblocks (WAVE 2 of 2 — Deep Expansion & Application Islands): inspect "alreadyPlannedTitles" and decompose all remaining sub-topics, edge-case traps, counterexamples, and applied case studies into 14 to 18 BRAND-NEW atomic tiles (zero overlap with alreadyPlannedTitles).
+  const wave2Prompt = `Curriculum architect for Sandblocks (WAVE 2 of 2 — Outer Islands & Applied Atolls): inspect "alreadyPlannedTitles" and decompose all remaining sub-topics, edge-case traps, counterexamples, and applied case studies into 14 to 18 BRAND-NEW atomic tiles (zero overlap with alreadyPlannedTitles).
 ${getDomainGuidance(domain)}
 
 Rules:
 1. Keep titles 2-4 words and conceptScope 1 plain-English sentence (no backslashes in JSON strings).
-2. Place ~10-12 deep synthesis/edge-case tiles on East Mainland (gridX = 3..6) and 2-4 applied case-study tiles as 1-2 separate offshore Application Islands (strictly 1-2 tiles per island at gridX >= 8, "tileType": "island", each entered via 1 Strait Bridge at gridX = 7).
+2. Include 2-4 applied case-study tiles marked "tileType": "island" and 1-2 "bridge" tiles.
 
 Respond ONLY with valid JSON:
 {
@@ -255,8 +253,8 @@ Respond ONLY with valid JSON:
       "conceptScope": "One plain-English sentence.",
       "biomeName": "Convexity Cove",
       "tileType": "island",
-      "gridX": 8,
-      "gridY": 0,
+      "gridX": 6,
+      "gridY": 2,
       "prerequisiteSlugs": []
     }
   ]
@@ -302,326 +300,388 @@ async function generateBlueprintFromGroq(
   return generateSinglePassBlueprint(rawMarkdown, domain);
 }
 
+/** Deterministic PRNG seeded by course title so every course gets a distinct archipelago silhouette */
+function createSeededRng(seedStr: string) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < seedStr.length; i++) {
+    h ^= seedStr.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return () => {
+    h += 0x6d2b79f5;
+    let t = Math.imul(h ^ (h >>> 15), 1 | h);
+    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 /**
- * Sanitizes coordinates so:
- * - West Mainland sits at x <= 1, River Bridges at x = 2, East Mainland at x = 3..6
- * - Offshore Application Islands are strictly 1-2 tiles large at x >= 8, surrounded by water
- *   on all sides (1-tile ocean buffer between distinct islands), each entered via 1 bridge at x = 7.
+ * Sculpts an organic, non-uniform archipelago where EVERY empty cell is ocean water:
+ * - Splits tiles into 3 to 5 distinct islands separated by open water channels (>= 1 cell gap)
+ * - Grows each island organically via seeded random-walk accretion (creating peninsulas, bays & coves)
+ * - Connects islands via single-tile bridges spanning water either horizontally (E/W) or vertically (N/S)
+ * - Places 1-2 tile offshore Application Islands surrounded by open water on all sides
  */
-function sanitizeBlueprintTiles(rawTiles: BlueprintTile[]) {
-  const usedCoords = new Set<string>();
-  const dirs = [
+function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
+  if (rawTiles.length === 0) return [];
+  const rng = createSeededRng(courseSeed);
+
+  const dirs: [number, number][] = [
     [1, 0],
     [0, 1],
     [-1, 0],
     [0, -1],
   ];
 
-  const hasExplicitIsland = rawTiles.some((t) => t.tileType === 'island' || t.gridX >= 8);
-  const workingTiles = rawTiles.map((t, idx) => {
-    let tileType: BlockTileType =
-      t.tileType === 'bridge'
-        ? 'bridge'
-        : t.tileType === 'island'
-        ? 'island'
-        : 'standard';
-    let x = Number(t.gridX) || 0;
-    let y = Number(t.gridY) || 0;
+  // Separate explicit application island tiles (up to 4 tiles -> one or two 1-2 tile islands)
+  const explicitIslands = rawTiles.filter((t) => t.tileType === 'island').slice(0, 4);
+  const explicitIslandSet = new Set(explicitIslands);
+  const nonIslandRaw = rawTiles.filter((t) => !explicitIslandSet.has(t));
 
-    if (!hasExplicitIsland && rawTiles.length >= 10 && idx >= rawTiles.length - 2) {
-      const islandOffset = idx - (rawTiles.length - 2);
-      tileType = 'island';
-      x = 8 + islandOffset;
-      y = 0;
-    }
+  // Ensure we have 1-2 Application Island tiles even if AI didn't tag any
+  const appTiles: BlueprintTile[] =
+    explicitIslands.length > 0
+      ? explicitIslands
+      : nonIslandRaw.length >= 10
+      ? nonIslandRaw.splice(-2, 2)
+      : [];
 
-    if (idx === 0) {
-      x = 0;
-      y = 0;
-      tileType = 'standard';
-    } else if (tileType === 'bridge') {
-      x = x >= 5 ? 7 : 2;
-    } else if (tileType === 'island') {
-      if (x < 8) x = 8;
-    } else {
-      if (x === 2) x = 1;
-      if (x === 7) x = 6;
-      if (x >= 8) tileType = 'island';
-    }
+  // Pull out bridge candidates vs regular land tiles
+  const bridgePool = nonIslandRaw.filter((t) => t.tileType === 'bridge');
+  const landPool = nonIslandRaw.filter((t) => t.tileType !== 'bridge');
 
-    return {
-      ...t,
-      biomeName: (t.biomeName || 'Discovery Frontier').trim(),
-      gridX: x,
-      gridY: y,
-      tileType,
-    };
+  // Decide how many main islands to sculpt (2 to 4 depending on course size)
+  const numMainIslands =
+    landPool.length >= 24 ? 4 : landPool.length >= 12 ? 3 : landPool.length >= 6 ? 2 : 1;
+
+  // Partition landPool into organic chunks for each island
+  const islandChunks: BlueprintTile[][] = Array.from({ length: numMainIslands }, () => []);
+  landPool.forEach((tile, idx) => {
+    const bucket = Math.min(
+      numMainIslands - 1,
+      Math.floor((idx / Math.max(1, landPool.length)) * numMainIslands)
+    );
+    islandChunks[bucket].push(tile);
   });
 
-  // Ensure balanced East Mainland population (~38% of standard tiles)
-  const standardPool = workingTiles.filter((t, i) => i > 0 && t.tileType === 'standard');
-  const eastCount = standardPool.filter((t) => t.gridX >= 3 && t.gridX <= 6).length;
+  const occupied = new Set<string>();
+  const islandIdByCoord = new Map<string, number>();
+  const result: {
+    slug: string;
+    title: string;
+    conceptScope: string;
+    biomeName: string;
+    tileType: BlockTileType;
+    gridX: number;
+    gridY: number;
+    prerequisiteSlugs: string[];
+  }[] = [];
 
-  if (standardPool.length >= 6 && eastCount < 3) {
-    const promoteCount = Math.max(3, Math.floor(standardPool.length * 0.38));
-    const toPromote = standardPool.slice(-promoteCount);
-    toPromote.forEach((t, idx) => {
-      t.gridX = 3 + (idx % 4);
-      t.gridY = Math.floor(idx / 4) - 1;
-    });
-  }
-
-  // Cap total island tiles at 4 (so we form at most two 1-2 tile ocean-surrounded islands)
-  const islandTilesAll = workingTiles.filter((t) => t.tileType === 'island');
-  if (islandTilesAll.length > 4) {
-    islandTilesAll.slice(4).forEach((overflow, idx) => {
-      overflow.tileType = 'standard';
-      overflow.gridX = 3 + (idx % 4);
-    });
-  }
-
-  const hasRiverBridge = workingTiles.some((t) => t.tileType === 'bridge' && t.gridX === 2);
-  if (!hasRiverBridge && workingTiles.some((t) => t.gridX >= 3 && t.gridX <= 6)) {
-    const candidate = workingTiles.find((t) => t.gridX === 3) || workingTiles[1];
-    if (candidate && workingTiles.length >= 6) {
-      candidate.tileType = 'bridge';
-      candidate.gridX = 2;
-    }
-  }
-
-  // Ensure 1 strait bridge at x = 7 per 1-2 tile island cluster
-  const finalIslandCount = workingTiles.filter((t) => t.tileType === 'island').length;
-  const neededStraitBridges = finalIslandCount === 0 ? 0 : finalIslandCount <= 2 ? 1 : 2;
-  const existingStraitBridges = workingTiles.filter(
-    (t) => t.tileType === 'bridge' && t.gridX === 7
-  );
-
-  for (let b = existingStraitBridges.length; b < neededStraitBridges; b++) {
-    workingTiles.push({
-      slug: `strait-crossing-${b + 1}`,
-      title: b === 0 ? 'Applied Strait Crossing' : 'Case Study Crossing',
-      conceptScope: 'Synthesize core theory before crossing onto the offshore Application Island.',
-      biomeName: 'Strait of Practice',
-      tileType: 'bridge',
-      gridX: 7,
-      gridY: b === 0 ? 0 : 3,
-      prerequisiteSlugs: [],
-    });
-  }
-
-  const zoneOrder = (t: (typeof workingTiles)[number]) => {
-    if (t.gridX === 0 && t.gridY === 0) return 0;
-    if (t.gridX <= 1 && t.tileType === 'standard') return 1;
-    if (t.tileType === 'bridge' && t.gridX === 2) return 2;
-    if (t.gridX >= 3 && t.gridX <= 6 && t.tileType === 'standard') return 3;
-    if (t.tileType === 'bridge' && t.gridX === 7) return 4;
-    return 5;
-  };
-  workingTiles.sort((a, b) => zoneOrder(a) - zoneOrder(b));
-
-  const sanitized: typeof workingTiles = [];
-
-  const isAdjacentToInZone = (
-    cx: number,
-    cy: number,
-    zoneFilter: (s: (typeof workingTiles)[number]) => boolean
-  ) =>
-    dirs.some(([dx, dy]) =>
-      sanitized.some(
-        (s) => zoneFilter(s) && s.gridX === cx + dx && s.gridY === cy + dy
-      )
-    );
-
-  // Separate island tiles from mainland/bridges so we can group them into strict 1-2 tile water-surrounded islands
-  const nonIslandTiles = workingTiles.filter((t) => t.tileType !== 'island');
-  const rawIslandTiles = workingTiles.filter((t) => t.tileType === 'island');
-
-  for (let idx = 0; idx < nonIslandTiles.length; idx++) {
-    const t = nonIslandTiles[idx];
-    if (idx === 0) {
-      usedCoords.add('0,0');
-      sanitized.push({ ...t, gridX: 0, gridY: 0, tileType: 'standard' });
-      continue;
-    }
-
-    let { gridX: x, gridY: y, tileType } = t;
-
-    if (tileType === 'bridge') {
-      const bridgeX = x === 7 ? 7 : 2;
-      const anchorX = bridgeX === 7 ? 6 : 1;
-
-      let validYs = sanitized
-        .filter((s) => s.gridX === anchorX && !usedCoords.has(`${bridgeX},${s.gridY}`))
-        .map((s) => s.gridY);
-
-      if (validYs.length === 0 && bridgeX === 2) {
-        if (!usedCoords.has('1,0')) {
-          usedCoords.add('1,0');
-          sanitized.push({
-            slug: 'west-riverbank',
-            title: 'Western Riverbank',
-            conceptScope: 'Consolidate foundational concepts before crossing the river.',
-            biomeName: sanitized[0]?.biomeName || 'Western Shore',
-            tileType: 'standard',
-            gridX: 1,
-            gridY: 0,
-            prerequisiteSlugs: [],
-          });
-        }
-        validYs = [0];
+  // Helper: check if (x,y) is free AND doesn't touch any OTHER island orthogonally (keeps water channels open!)
+  const canPlaceOnIsland = (x: number, y: number, islandIdx: number) => {
+    if (occupied.has(`${x},${y}`)) return false;
+    for (const [dx, dy] of dirs) {
+      const nKey = `${x + dx},${y + dy}`;
+      const owner = islandIdByCoord.get(nKey);
+      if (owner !== undefined && owner !== islandIdx) {
+        return false;
       }
+    }
+    return true;
+  };
 
-      if (validYs.length === 0 && bridgeX === 7) {
-        const eastTiles = sanitized.filter((s) => s.gridX >= 3 && s.gridX <= 5);
-        // Pick a Y separated by at least 3 rows from any existing strait bridge so islands have full water buffers
-        const existingBridge7Ys = sanitized
-          .filter((s) => s.tileType === 'bridge' && s.gridX === 7)
-          .map((s) => s.gridY);
-        let seedY = eastTiles[0]?.gridY ?? 0;
-        while (existingBridge7Ys.some((by) => Math.abs(by - seedY) < 3)) {
-          seedY += 1;
-        }
-        for (let stepX = 3; stepX <= 6; stepX++) {
-          if (!usedCoords.has(`${stepX},${seedY}`)) {
-            usedCoords.add(`${stepX},${seedY}`);
-            sanitized.push({
-              slug: `east-approach-${stepX}-${seedY}`,
-              title: stepX === 6 ? 'Eastern Harbor' : 'Eastern Frontier',
-              conceptScope: 'Synthesize core concepts along the eastern frontier.',
-              biomeName: eastTiles[0]?.biomeName || 'Eastern Ridge',
-              tileType: 'standard',
-              gridX: stepX,
-              gridY: seedY,
-              prerequisiteSlugs: [],
-            });
+  // Helper: grow an organic coastline blob of `count` cells starting from (startX, startY)
+  const growOrganicIsland = (
+    tiles: BlueprintTile[],
+    startX: number,
+    startY: number,
+    islandIdx: number,
+    asIslandType = false
+  ) => {
+    const placedCoords: [number, number][] = [];
+
+    for (let i = 0; i < tiles.length; i++) {
+      const t = tiles[i];
+      let px = startX;
+      let py = startY;
+
+      if (i > 0) {
+        // Pick a random existing cell on this island and step in a biased organic direction
+        const candidates: [number, number][] = [];
+        for (const [bx, by] of placedCoords) {
+          for (const [dx, dy] of dirs) {
+            const nx = bx + dx;
+            const ny = by + dy;
+            if (canPlaceOnIsland(nx, ny, islandIdx)) {
+              candidates.push([nx, ny]);
+            }
           }
         }
-        validYs = [seedY];
-      }
 
-      if (validYs.length > 0) {
-        validYs.sort((a, b) => Math.abs(a - y) - Math.abs(b - y));
-        x = bridgeX;
-        y = validYs[0];
-        usedCoords.add(`${x},${y}`);
-        sanitized.push({ ...t, gridX: x, gridY: y, tileType: 'bridge' });
-        continue;
-      }
-    }
-
-    const isEastMainland = tileType === 'standard' && x >= 3 && x <= 6;
-    if (isEastMainland && !sanitized.some((s) => s.gridX >= 3 && s.gridX <= 6)) {
-      const riverBridge = sanitized.find((s) => s.tileType === 'bridge' && s.gridX === 2);
-      x = 3;
-      y = riverBridge ? riverBridge.gridY : 0;
-      while (usedCoords.has(`${x},${y}`)) y += 1;
-      usedCoords.add(`${x},${y}`);
-      sanitized.push({ ...t, gridX: x, gridY: y, tileType: 'standard' });
-      continue;
-    }
-
-    const inTargetZone = (cx: number) =>
-      isEastMainland ? cx >= 3 && cx <= 6 : cx <= 1;
-    const zoneAdjacencyFilter = (s: (typeof workingTiles)[number]) =>
-      isEastMainland ? s.gridX >= 3 && s.gridX <= 6 : s.gridX <= 1;
-
-    if (
-      !inTargetZone(x) ||
-      usedCoords.has(`${x},${y}`) ||
-      !isAdjacentToInZone(x, y, zoneAdjacencyFilter)
-    ) {
-      const anchorTile =
-        sanitized.find(zoneAdjacencyFilter) || sanitized[sanitized.length - 1];
-      const baseX = anchorTile.gridX;
-      const baseY = anchorTile.gridY;
-      let found = false;
-
-      for (let radius = 1; radius <= 25 && !found; radius++) {
-        for (let dx = -radius; dx <= radius && !found; dx++) {
-          for (let dy = -radius; dy <= radius && !found; dy++) {
-            const cx = baseX + dx;
-            const cy = baseY + dy;
-            if (!inTargetZone(cx)) continue;
-            if (
-              !usedCoords.has(`${cx},${cy}`) &&
-              isAdjacentToInZone(cx, cy, zoneAdjacencyFilter)
-            ) {
-              x = cx;
-              y = cy;
-              found = true;
+        if (candidates.length > 0) {
+          // Prefer candidates with 1-2 neighbors (creates natural peninsulas & coves instead of rigid squares)
+          candidates.sort((a, b) => {
+            const nA = dirs.filter(([dx, dy]) =>
+              placedCoords.some(([px0, py0]) => px0 === a[0] + dx && py0 === a[1] + dy)
+            ).length;
+            const nB = dirs.filter(([dx, dy]) =>
+              placedCoords.some(([px0, py0]) => px0 === b[0] + dx && py0 === b[1] + dy)
+            ).length;
+            const scoreA = nA === 2 ? 0 : nA === 1 ? 1 : 2;
+            const scoreB = nB === 2 ? 0 : nB === 1 ? 1 : 2;
+            return scoreA - scoreB + (rng() - 0.5) * 1.4;
+          });
+          [px, py] = candidates[0];
+        } else {
+          // Fallback spiral search
+          let found = false;
+          for (let r = 1; r <= 15 && !found; r++) {
+            for (let dx = -r; dx <= r && !found; dx++) {
+              for (let dy = -r; dy <= r && !found; dy++) {
+                if (canPlaceOnIsland(startX + dx, startY + dy, islandIdx)) {
+                  px = startX + dx;
+                  py = startY + dy;
+                  found = true;
+                }
+              }
             }
           }
         }
       }
+
+      occupied.add(`${px},${py}`);
+      islandIdByCoord.set(`${px},${py}`, islandIdx);
+      placedCoords.push([px, py]);
+
+      const cleanTitle = t.title.replace(/\bbridge\b/gi, 'Synthesis').trim();
+      result.push({
+        slug: t.slug,
+        title: cleanTitle,
+        conceptScope: t.conceptScope || cleanTitle,
+        biomeName: (t.biomeName || 'Discovery Atoll').trim(),
+        tileType: asIslandType ? 'island' : 'standard',
+        gridX: px,
+        gridY: py,
+        prerequisiteSlugs: t.prerequisiteSlugs || [],
+      });
     }
 
-    const finalType: BlockTileType = x === 2 || x === 7 ? 'bridge' : 'standard';
-    const cleanTitle =
-      finalType !== 'bridge'
-        ? t.title.replace(/\bbridge\b/gi, 'Synthesis').trim()
-        : t.title;
+    return placedCoords;
+  };
 
-    usedCoords.add(`${x},${y}`);
-    sanitized.push({
-      ...t,
-      title: cleanTitle,
-      gridX: x,
-      gridY: y,
-      tileType: finalType,
-    });
+  // 1. Sculpt Starter Island #0 around (0,0)
+  const islandCoordsList: [number, number][][] = [];
+  if (islandChunks[0]?.length > 0) {
+    islandCoordsList.push(growOrganicIsland(islandChunks[0], 0, 0, 0, false));
   }
 
-  // Place offshore Application Islands in 1-2 tile clusters anchored directly to each Strait Bridge at x = 7
-  const straitBridges = sanitized.filter((s) => s.tileType === 'bridge' && s.gridX === 7);
-  if (rawIslandTiles.length > 0 && straitBridges.length > 0) {
-    rawIslandTiles.forEach((islandTile, i) => {
-      const clusterIdx = Math.min(straitBridges.length - 1, Math.floor(i / 2));
-      const posInCluster = i % 2; // 0 = tile directly off bridge at (8, bridgeY), 1 = second tile at (9, bridgeY)
-      const bridge = straitBridges[clusterIdx];
-      const ix = 8 + posInCluster;
-      const iy = bridge.gridY;
-      const cleanTitle = islandTile.title.replace(/\bbridge\b/gi, 'Application').trim();
+  // Available directions to branch subsequent islands across open water (E, S, N, NE, SE)
+  const branchVectors: [number, number][] = [
+    [1, 0], // East across water strait
+    [0, 1], // South across water channel
+    [0, -1], // North across water channel
+    [1, 0], // Eastward archipelago chain
+  ];
+  // Rotate starting branch direction per course so maps have varied silhouettes
+  const rot = Math.floor(rng() * 3);
+  const rotatedVectors = [
+    ...branchVectors.slice(rot),
+    ...branchVectors.slice(0, rot),
+  ];
 
-      if (!usedCoords.has(`${ix},${iy}`)) {
-        usedCoords.add(`${ix},${iy}`);
-        sanitized.push({
-          ...islandTile,
-          title: cleanTitle,
-          gridX: ix,
-          gridY: iy,
-          tileType: 'island',
+  // 2. For each subsequent main island, pick a coastal cell on an existing island,
+  // place a 1-tile water Bridge (bx, by), and grow the new island starting 1 cell beyond the bridge!
+  for (let iIdx = 1; iIdx < islandChunks.length; iIdx++) {
+    const chunk = islandChunks[iIdx];
+    if (!chunk || chunk.length === 0) continue;
+
+    const parentCoords = islandCoordsList[iIdx - 1] || islandCoordsList[0];
+    const [prefDx, prefDy] = rotatedVectors[(iIdx - 1) % rotatedVectors.length];
+    const orderedDirs: [number, number][] = [
+      [prefDx, prefDy],
+      ...dirs.filter(([dx, dy]) => dx !== prefDx || dy !== prefDy),
+    ];
+
+    let chosenBridge: [number, number] | null = null;
+    let chosenLanding: [number, number] | null = null;
+
+    // Shuffle parent coastal cells for organic bridge anchor selection
+    const shuffledCoast = [...parentCoords].sort(() => rng() - 0.5);
+
+    for (const [cx, cy] of shuffledCoast) {
+      if (chosenBridge) break;
+      for (const [dx, dy] of orderedDirs) {
+        const bx = cx + dx;
+        const by = cy + dy;
+        const lx = cx + dx * 2;
+        const ly = cy + dy * 2;
+
+        // Bridge cell (bx, by) must be open water and only touch the parent island at (cx, cy)
+        const bridgeTouchesOther = dirs.some(([odx, ody]) => {
+          const nx = bx + odx;
+          const ny = by + ody;
+          if (nx === cx && ny === cy) return false;
+          return occupied.has(`${nx},${ny}`);
         });
+
+        // Landing cell (lx, ly) must have open water clearance so the new island doesn't collide
+        const landingClear =
+          !occupied.has(`${lx},${ly}`) &&
+          dirs.every(([odx, ody]) => {
+            const nx = lx + odx;
+            const ny = ly + ody;
+            if (nx === bx && ny === by) return false;
+            return !occupied.has(`${nx},${ny}`);
+          });
+
+        if (!occupied.has(`${bx},${by}`) && !bridgeTouchesOther && landingClear) {
+          chosenBridge = [bx, by];
+          chosenLanding = [lx, ly];
+          break;
+        }
+      }
+    }
+
+    if (chosenBridge && chosenLanding) {
+      const [bx, by] = chosenBridge;
+      const [lx, ly] = chosenLanding;
+      const bridgeTile = bridgePool.shift();
+
+      occupied.add(`${bx},${by}`);
+      islandIdByCoord.set(`${bx},${by}`, -1); // -1 = bridge over water
+      result.push({
+        slug: bridgeTile?.slug || `sea-bridge-${iIdx}`,
+        title: bridgeTile?.title || `Strait Crossing ${iIdx}`,
+        conceptScope:
+          bridgeTile?.conceptScope ||
+          'Synthesize concepts from the current island to cross the strait.',
+        biomeName: bridgeTile?.biomeName || 'Strait Crossing',
+        tileType: 'bridge',
+        gridX: bx,
+        gridY: by,
+        prerequisiteSlugs: bridgeTile?.prerequisiteSlugs || [],
+      });
+
+      islandCoordsList.push(growOrganicIsland(chunk, lx, ly, iIdx, false));
+    } else {
+      // Fallback: attach onto island 0 if completely boxed in
+      islandCoordsList.push(growOrganicIsland(chunk, 0, 0, 0, false));
+    }
+  }
+
+  // 3. Place 1-2 tile offshore Application Islands (each with its own 1-tile bridge entry)
+  if (appTiles.length > 0) {
+    const appClusters: BlueprintTile[][] = [];
+    for (let i = 0; i < appTiles.length; i += 2) {
+      appClusters.push(appTiles.slice(i, i + 2));
+    }
+
+    appClusters.forEach((cluster, cIdx) => {
+      const hostCoords =
+        islandCoordsList[islandCoordsList.length - 1] || islandCoordsList[0];
+      const shuffledCoast = [...hostCoords].sort(() => rng() - 0.5);
+
+      let placedApp = false;
+      for (const [cx, cy] of shuffledCoast) {
+        if (placedApp) break;
+        for (const [dx, dy] of dirs) {
+          const bx = cx + dx;
+          const by = cy + dy;
+          const lx = cx + dx * 2;
+          const ly = cy + dy * 2;
+
+          const bridgeFree =
+            !occupied.has(`${bx},${by}`) &&
+            dirs.every(([odx, ody]) => {
+              const nx = bx + odx;
+              const ny = by + ody;
+              return (nx === cx && ny === cy) || !occupied.has(`${nx},${ny}`);
+            });
+
+          const landingFree =
+            !occupied.has(`${lx},${ly}`) &&
+            dirs.every(([odx, ody]) => {
+              const nx = lx + odx;
+              const ny = ly + ody;
+              return (nx === bx && ny === by) || !occupied.has(`${nx},${ny}`);
+            });
+
+          if (bridgeFree && landingFree) {
+            const bridgeTile = bridgePool.shift();
+            occupied.add(`${bx},${by}`);
+            islandIdByCoord.set(`${bx},${by}`, -1);
+            result.push({
+              slug: bridgeTile?.slug || `atoll-bridge-${cIdx + 1}`,
+              title: bridgeTile?.title || 'Application Causeway',
+              conceptScope:
+                bridgeTile?.conceptScope ||
+                'Connect theory to applied problem-solving across the lagoon.',
+              biomeName: 'Lagoon Causeway',
+              tileType: 'bridge',
+              gridX: bx,
+              gridY: by,
+              prerequisiteSlugs: [],
+            });
+
+            growOrganicIsland(cluster, lx, ly, 100 + cIdx, true);
+            placedApp = true;
+            break;
+          }
+        }
       }
     });
   }
 
-  return sanitized;
+  return result;
 }
 
 /**
- * Picks 2-3 scattered starting hubs strictly on the West Mainland (gridX <= 1, never bridges/islands)
- * so only 2-3 tiles total are revealed at the start of a course.
+ * Picks 2-3 scattered starting hubs strictly on the Starter Island (island 0, around (0,0)),
+ * keeping bridges and distant islands shrouded in clouds until unlocked.
  */
 function pickScatteredSpawnIds<T extends { gridX: number; gridY: number; tileType?: BlockTileType }>(
   tiles: T[]
 ): Set<string> {
-  const westMainland = tiles.filter(
-    (t) => t.tileType !== 'bridge' && t.tileType !== 'island' && t.gridX <= 1
-  );
-
-  const pool =
-    westMainland.length > 0
-      ? westMainland
-      : tiles.filter((t) => t.tileType === 'standard' && t.gridX < 7);
-
-  const hubs: T[] = [];
-
-  if (pool.length > 0) {
-    const origin = pool.find((t) => t.gridX === 0 && t.gridY === 0) || pool[0];
-    hubs.push(origin);
+  // Find connected component of 'standard' tiles containing (0,0) = Starter Island
+  const standardMap = new Map<string, T>();
+  for (const t of tiles) {
+    if (t.tileType === 'standard') {
+      standardMap.set(`${t.gridX},${t.gridY}`, t);
+    }
   }
 
-  const targetTotalRevealed = pool.length >= 6 ? 3 : pool.length >= 2 ? 2 : 1;
+  const starterIsland: T[] = [];
+  const visited = new Set<string>();
+  const startTile = standardMap.get('0,0') || Array.from(standardMap.values())[0];
+
+  if (startTile) {
+    const queue: T[] = [startTile];
+    visited.add(`${startTile.gridX},${startTile.gridY}`);
+    while (queue.length > 0) {
+      const curr = queue.shift()!;
+      starterIsland.push(curr);
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
+        const key = `${curr.gridX + dx},${curr.gridY + dy}`;
+        if (!visited.has(key) && standardMap.has(key)) {
+          visited.add(key);
+          queue.push(standardMap.get(key)!);
+        }
+      }
+    }
+  }
+
+  const pool = starterIsland.length > 0 ? starterIsland : tiles.filter((t) => t.tileType !== 'bridge');
+  const hubs: T[] = [];
+  if (pool.length > 0) {
+    hubs.push(pool[0]);
+  }
+
+  const targetTotalRevealed = pool.length >= 6 ? 3 : pool.length >= 3 ? 2 : 1;
 
   while (hubs.length < targetTotalRevealed && hubs.length < pool.length) {
     let bestTile: T | null = null;
@@ -647,9 +707,9 @@ function pickScatteredSpawnIds<T extends { gridX: number; gridY: number; tileTyp
   return new Set(hubs.map((t) => `${t.gridX},${t.gridY}`));
 }
 
-/** Shared helper to rebuild a course's tiles from Markdown while preserving all existing mastery progress */
 async function rebuildCourseBlocksFromMarkdown(
   courseId: number,
+  courseTitle: string,
   rawMarkdown: string,
   domain: CourseDomain
 ) {
@@ -694,14 +754,17 @@ async function rebuildCourseBlocksFromMarkdown(
   }
 
   const parsed = await generateBlueprintFromGroq(rawMarkdown, domain);
-  const sanitizedTiles = sanitizeBlueprintTiles(parsed.tiles || []);
-  if (sanitizedTiles.length === 0) {
+  const sculptedTiles = sculptArchipelago(
+    parsed.tiles || [],
+    `${courseTitle}-${Date.now()}`
+  );
+  if (sculptedTiles.length === 0) {
     throw new Error('Failed to generate tiles from Markdown.');
   }
 
-  const scatteredSpawns = pickScatteredSpawnIds(sanitizedTiles);
+  const scatteredSpawns = pickScatteredSpawnIds(sculptedTiles);
 
-  const rebuiltRows = sanitizedTiles.map((t) => {
+  const rebuiltRows = sculptedTiles.map((t) => {
     const match =
       progressByKey.get(t.slug.toLowerCase().trim()) ||
       progressByKey.get(t.title.toLowerCase().trim());
@@ -736,7 +799,7 @@ async function rebuildCourseBlocksFromMarkdown(
       slug: t.slug,
       title: t.title,
       conceptScope: t.conceptScope || t.title,
-      biomeName: t.biomeName || 'Discovery Frontier',
+      biomeName: t.biomeName || 'Discovery Atoll',
       tileType: t.tileType,
       gridX: t.gridX,
       gridY: t.gridY,
@@ -795,25 +858,26 @@ export async function generateCourseFromMarkdown(
   await ensureTablesExist();
 
   const parsed = await generateBlueprintFromGroq(rawMarkdown, domain);
-  const sanitizedTiles = sanitizeBlueprintTiles(parsed.tiles || []);
-  const scatteredSpawns = pickScatteredSpawnIds(sanitizedTiles);
+  const courseTitle = parsed.title || 'Untitled Sandblocks Course';
+  const sculptedTiles = sculptArchipelago(parsed.tiles || [], courseTitle);
+  const scatteredSpawns = pickScatteredSpawnIds(sculptedTiles);
 
   const [newCourse] = await db
     .insert(courses)
     .values({
-      title: parsed.title || 'Untitled Sandblocks Course',
+      title: courseTitle,
       description: parsed.description || 'AI-generated mastery course.',
       domain,
       sourceMarkdown: rawMarkdown,
     })
     .returning();
 
-  const rowsToInsert = sanitizedTiles.map((t) => ({
+  const rowsToInsert = sculptedTiles.map((t) => ({
     courseId: newCourse.id,
     slug: t.slug,
     title: t.title,
     conceptScope: t.conceptScope || t.title,
-    biomeName: t.biomeName || 'Discovery Frontier',
+    biomeName: t.biomeName || 'Discovery Atoll',
     tileType: t.tileType,
     gridX: t.gridX,
     gridY: t.gridY,
@@ -838,7 +902,6 @@ export async function generateCourseFromMarkdown(
   redirect(`/course/${newCourse.id}`);
 }
 
-/** #2 & #3 Helper: Structures raw notes OR expands dense existing Markdown into granular ## / ### Sandblocks Markdown */
 export async function synthesizeStructuredMarkdown(
   rawInput: string,
   domain: CourseDomain = 'misc',
@@ -860,9 +923,9 @@ ${modeDirective}
 
 Format rules:
 - Start with "# Course Title" and a 1-2 sentence overview.
-- Use "## Unit Name" for major regions/biomes, and "### Atomic Concept Title" (2-4 words) for every individual tile.
+- Use "## Unit Name" for major islands/biomes, and "### Atomic Concept Title" (2-4 words) for every individual tile.
 - Under each "###" heading, write 2-4 crisp bullet points covering: core definition/formula, why it works (intuition), and a common exam trap or boundary condition.
-- Keep total output around 900-1,600 words so it generates cleanly and maps to a rich 20-36 tile board.
+- Keep total output around 900-1,600 words so it generates cleanly and maps to a rich 20-36 tile archipelago.
 
 Respond ONLY with valid JSON:
 {
@@ -882,7 +945,6 @@ Respond ONLY with valid JSON:
   return { markdown: res.markdown.trim() };
 }
 
-/** #3: Save edited sourceMarkdown on an existing course and rebuild the tile map */
 export async function updateCourseMarkdownAndRebuild(
   courseId: number,
   updatedMarkdown: string
@@ -905,6 +967,7 @@ export async function updateCourseMarkdownAndRebuild(
 
   const newTileCount = await rebuildCourseBlocksFromMarkdown(
     courseId,
+    course.title,
     updatedMarkdown,
     (course.domain as CourseDomain) || 'misc'
   );
@@ -914,7 +977,6 @@ export async function updateCourseMarkdownAndRebuild(
   return { newTileCount };
 }
 
-/** #4: In-place Zone-Constrained Spiral Outgrowth split of a single broad tile into 3-4 atomic sub-tiles */
 export async function splitBlockInPlace(blockId: number) {
   await ensureTablesExist();
 
@@ -923,7 +985,7 @@ export async function splitBlockInPlace(blockId: number) {
     throw new Error('Tile not found.');
   }
 
-  if (targetBlock.tileType === 'bridge' || targetBlock.gridX === 2 || targetBlock.gridX === 7) {
+  if (targetBlock.tileType === 'bridge') {
     throw new Error('Bridge crossings cannot be split into sub-tiles.');
   }
 
@@ -977,10 +1039,8 @@ Respond ONLY with valid JSON:
     .where(eq(blocks.courseId, targetBlock.courseId));
 
   const occupied = new Set(allBlocks.map((b) => `${b.gridX},${b.gridY}`));
-  const isIsland = targetBlock.tileType === 'island' || targetBlock.gridX >= 8;
-  const isEast = !isIsland && targetBlock.gridX >= 3 && targetBlock.gridX <= 6;
+  const isIsland = targetBlock.tileType === 'island';
 
-  // Keep original tile anchored at (gridX, gridY) as sub-tile #0
   const assignedCoords: { x: number; y: number }[] = [
     { x: targetBlock.gridX, y: targetBlock.gridY },
   ];
@@ -992,45 +1052,29 @@ Respond ONLY with valid JSON:
     [1, 0],
   ];
 
-  // Spiral outward into nearest open cells within the same landmass zone
+  // Spiral into adjacent water cells attached to this tile without bridging onto another island
   for (let sIdx = 1; sIdx < subTiles.length; sIdx++) {
     let placed: { x: number; y: number } | null = null;
 
-    for (let radius = 1; radius <= 12 && !placed; radius++) {
-      for (const anchor of assignedCoords) {
-        if (placed) break;
-        for (const [dx, dy] of dirs) {
-          const cx = anchor.x + dx * radius;
-          const cy = anchor.y + dy * (radius === 1 ? 1 : 0);
+    for (const anchor of assignedCoords) {
+      if (placed) break;
+      for (const [dx, dy] of dirs) {
+        const cx = anchor.x + dx;
+        const cy = anchor.y + dy;
+        if (occupied.has(`${cx},${cy}`)) continue;
 
-          if (isIsland && cx < 8) continue;
-          if (isEast && (cx < 3 || cx > 6)) continue;
-          if (!isIsland && !isEast && cx > 1) continue;
+        // Avoid merging two separate islands accidentally
+        const touchesForeignLand = dirs.some(([odx, ody]) => {
+          const nx = cx + odx;
+          const ny = cy + ody;
+          if (assignedCoords.some((ac) => ac.x === nx && ac.y === ny)) return false;
+          return occupied.has(`${nx},${ny}`);
+        });
 
-          if (!occupied.has(`${cx},${cy}`)) {
-            occupied.add(`${cx},${cy}`);
-            placed = { x: cx, y: cy };
-            break;
-          }
-        }
-      }
-    }
-
-    // Fallback scan across full zone bounding box
-    if (!placed) {
-      for (let radius = 1; radius <= 20 && !placed; radius++) {
-        for (let dx = -radius; dx <= radius && !placed; dx++) {
-          for (let dy = -radius; dy <= radius && !placed; dy++) {
-            const cx = targetBlock.gridX + dx;
-            const cy = targetBlock.gridY + dy;
-            if (isIsland && cx < 8) continue;
-            if (isEast && (cx < 3 || cx > 6)) continue;
-            if (!isIsland && !isEast && cx > 1) continue;
-            if (!occupied.has(`${cx},${cy}`)) {
-              occupied.add(`${cx},${cy}`);
-              placed = { x: cx, y: cy };
-            }
-          }
+        if (!touchesForeignLand) {
+          occupied.add(`${cx},${cy}`);
+          placed = { x: cx, y: cy };
+          break;
         }
       }
     }
@@ -1040,7 +1084,6 @@ Respond ONLY with valid JSON:
     }
   }
 
-  // Update original tile in place as sub-tile #0
   const first = subTiles[0];
   await db
     .update(blocks)
@@ -1054,7 +1097,6 @@ Respond ONLY with valid JSON:
     })
     .where(eq(blocks.id, targetBlock.id));
 
-  // Insert remaining sub-tiles at the newly claimed adjacent coordinates
   const extraRows = subTiles.slice(1, assignedCoords.length).map((st, idx) => {
     const coord = assignedCoords[idx + 1];
     return {
@@ -1062,7 +1104,7 @@ Respond ONLY with valid JSON:
       slug: `${st.slug || targetBlock.slug}-${idx + 2}-${Date.now()}`,
       title: st.title,
       conceptScope: st.conceptScope || st.title,
-      biomeName: targetBlock.biomeName || 'Discovery Frontier',
+      biomeName: targetBlock.biomeName || 'Discovery Atoll',
       tileType: isIsland ? ('island' as const) : ('standard' as const),
       gridX: coord.x,
       gridY: coord.y,
@@ -1119,6 +1161,7 @@ export async function refreshAllCourses() {
 
     const tileCount = await rebuildCourseBlocksFromMarkdown(
       course.id,
+      course.title,
       effectiveMarkdown,
       (course.domain as CourseDomain) || 'misc'
     );
