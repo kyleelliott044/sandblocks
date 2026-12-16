@@ -30,11 +30,13 @@ interface BlueprintPayload {
   tiles: BlueprintTile[];
 }
 
+// Spread across independent Groq TPM quota pools so a 429 on one model switches buckets immediately
 const MODEL_FALLBACK_CHAIN = [
-  'openai/gpt-oss-120b',
+  'llama-3.3-70b-versatile',
   'openai/gpt-oss-20b',
+  'meta-llama/llama-4-scout-17b-16e-instruct',
   'llama-3.1-8b-instant',
-  'openai/gpt-oss-20b',
+  'openai/gpt-oss-120b',
 ];
 
 function extractJsonObject(raw: string): string {
@@ -63,6 +65,23 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** Extracts exact cooldown ms from Groq's 429 message ("Please try again in 750ms" or "in 2.4s") or Retry-After header */
+function parseGroqRetryWaitMs(response: Response, detail: string, attemptIndex: number): number {
+  const msMatch = detail.match(/try again in\s+(\d+(?:\.\d+)?)\s*ms/i);
+  if (msMatch) {
+    return Math.min(20000, Math.ceil(Number(msMatch[1])) + 400);
+  }
+  const secMatch = detail.match(/try again in\s+(\d+(?:\.\d+)?)\s*s\b/i);
+  if (secMatch) {
+    return Math.min(20000, Math.ceil(Number(secMatch[1]) * 1000) + 400);
+  }
+  const retryAfterSec = Number(response.headers.get('retry-after'));
+  if (!Number.isNaN(retryAfterSec) && retryAfterSec > 0) {
+    return Math.min(20000, Math.ceil(retryAfterSec * 1000) + 400);
+  }
+  return 1200 * (attemptIndex + 1);
+}
+
 function getDomainGuidance(domain: CourseDomain): string {
   switch (domain) {
     case 'math':
@@ -79,7 +98,7 @@ function getDomainGuidance(domain: CourseDomain): string {
 async function callGroqJson<T>(
   systemPrompt: string,
   userContent: string,
-  maxTokens = 4200
+  maxTokens = 2400
 ): Promise<T> {
   let lastError = 'Groq API request failed.';
 
@@ -89,7 +108,7 @@ async function callGroqJson<T>(
 
     const payload: Record<string, unknown> = {
       model,
-      temperature: 0.35,
+      temperature: 0.3,
       max_completion_tokens: maxTokens,
       response_format: { type: 'json_object' },
       messages: [
@@ -137,11 +156,10 @@ async function callGroqJson<T>(
       response.status === 400 ||
       response.status >= 500
     ) {
-      const retryAfterSec = Number(response.headers.get('retry-after'));
       const waitMs =
-        i >= 2 && !Number.isNaN(retryAfterSec) && retryAfterSec > 0
-          ? Math.min(retryAfterSec * 1000 + 250, 15000)
-          : 600 * (i + 1);
+        response.status === 429
+          ? parseGroqRetryWaitMs(response, detail, i)
+          : 700 * (i + 1);
       await sleep(waitMs);
       continue;
     }
@@ -167,75 +185,44 @@ async function generateSinglePassBlueprint(
 ${getDomainGuidance(domain)}
 
 Rules:
-1. Create 1 tile per distinct atomic concept/heading (12 to 22 tiles total). Keep titles 2-4 words and conceptScope 1 plain-English sentence (no backslashes in JSON strings).
-2. Group tiles into 3 to 4 distinct islands separated by open ocean water, connected by single-tile "bridge" crossings (either East-West or North-South):
-   - Starter Island (4-6 "standard" tiles around (0,0)): Core foundations & definitions.
-   - Central Island (5-8 "standard" tiles): Core theorems, mechanisms & synthesis, linked to the Starter Island via 1 "bridge" tile.
-   - Northern/Southern Reef Island (3-5 "standard" tiles): Edge cases & extensions, linked via 1 "bridge" tile.
-   - 1-2 Offshore Application Atolls (1-2 "island" tiles each): Applied case studies/proof drills surrounded by open water, each entered via 1 "bridge" tile.
-3. Assign every island/region a whimsical "biomeName" (2-3 words).
+1. Create 1 tile per distinct atomic concept/heading (12 to 20 tiles total). Keep titles 2-4 words and conceptScope 1 plain-English sentence (no backslashes in JSON strings).
+2. Group tiles into 3-4 islands separated by water channels, connected by single-tile "bridge" crossings:
+   - Starter Island (4-6 "standard" tiles around (0,0)): Core foundations.
+   - Central & Reef Islands ("standard" tiles): Mechanisms & edge cases, linked via 1 "bridge" tile each.
+   - 1-2 Offshore Application Atolls (1-2 "island" tiles each): Applied case studies/proof drills entered via 1 "bridge" tile.
+3. Assign every cluster a whimsical "biomeName" (2-3 words).
 
 Respond ONLY with valid JSON:
-{
-  "title": "Course Title",
-  "description": "1-2 sentence overview",
-  "tiles": [
-    {
-      "slug": "kebab-slug",
-      "title": "Atomic Concept",
-      "conceptScope": "One plain-English sentence.",
-      "biomeName": "Epsilon Atoll",
-      "tileType": "standard",
-      "gridX": 0,
-      "gridY": 0,
-      "prerequisiteSlugs": []
-    }
-  ]
-}`;
+{"title":"Course Title","description":"1-2 sentence overview","tiles":[{"slug":"kebab-slug","title":"Atomic Concept","conceptScope":"One plain-English sentence.","biomeName":"Epsilon Atoll","tileType":"standard","gridX":0,"gridY":0,"prerequisiteSlugs":[]}]}`;
 
-  return callGroqJson<BlueprintPayload>(systemPrompt, rawMarkdown.slice(0, 7200), 4200);
+  return callGroqJson<BlueprintPayload>(systemPrompt, rawMarkdown.slice(0, 5600), 2300);
 }
 
 async function generateMultiWaveBlueprint(
   rawMarkdown: string,
   domain: CourseDomain
 ): Promise<BlueprintPayload> {
-  const wave1Prompt = `Curriculum architect for Sandblocks (WAVE 1 of 2 — Core Archipelago): decompose the foundational and intermediate concepts of this dense Markdown into 16 to 20 granular atomic tiles.
+  const wave1Prompt = `Curriculum architect for Sandblocks (WAVE 1 of 2 — Core Archipelago): decompose the foundational and intermediate concepts of this Markdown into 15 to 18 granular atomic tiles.
 ${getDomainGuidance(domain)}
 
 Rules:
 1. Keep titles 2-4 words and conceptScope 1 plain-English sentence (no backslashes in JSON strings).
 2. Assign every cluster a whimsical "biomeName" (2-3 words).
-3. Use "standard" for mainland/island tiles and "bridge" for 2 inter-island sea crossings.
+3. Use "standard" for island tiles and "bridge" for 2 inter-island sea crossings.
 
 Respond ONLY with valid JSON:
-{
-  "title": "Course Title",
-  "description": "1-2 sentence overview",
-  "tiles": [
-    {
-      "slug": "kebab-slug",
-      "title": "Atomic Concept",
-      "conceptScope": "One plain-English sentence.",
-      "biomeName": "Epsilon Atoll",
-      "tileType": "standard",
-      "gridX": 0,
-      "gridY": 0,
-      "prerequisiteSlugs": []
-    }
-  ]
-}`;
+{"title":"Course Title","description":"1-2 sentence overview","tiles":[{"slug":"kebab-slug","title":"Atomic Concept","conceptScope":"One plain-English sentence.","biomeName":"Epsilon Atoll","tileType":"standard","gridX":0,"gridY":0,"prerequisiteSlugs":[]}]}`;
 
   const wave1 = await callGroqJson<BlueprintPayload>(
     wave1Prompt,
-    rawMarkdown.slice(0, 6800),
-    4000
+    rawMarkdown.slice(0, 5200),
+    2200
   );
   const w1Tiles = Array.isArray(wave1.tiles) ? wave1.tiles : [];
 
-  await sleep(1100);
+  await sleep(1400);
 
-  const wave2Prompt = `Curriculum architect for Sandblocks (WAVE 2 of 2 — Outer Islands & Applied Atolls): inspect "alreadyPlannedTitles" and decompose all remaining sub-topics, edge-case traps, counterexamples, and applied case studies into 14 to 18 BRAND-NEW atomic tiles (zero overlap with alreadyPlannedTitles).
+  const wave2Prompt = `Curriculum architect for Sandblocks (WAVE 2 of 2 — Outer Islands & Applied Atolls): inspect "alreadyPlannedTitles" and decompose all remaining sub-topics, edge-case traps, counterexamples, and applied case studies into 12 to 16 BRAND-NEW atomic tiles (zero overlap with alreadyPlannedTitles).
 ${getDomainGuidance(domain)}
 
 Rules:
@@ -243,30 +230,15 @@ Rules:
 2. Include 2-4 applied case-study tiles marked "tileType": "island" and 1-2 "bridge" tiles.
 
 Respond ONLY with valid JSON:
-{
-  "title": "${(wave1.title || 'Course Title').replace(/"/g, '')}",
-  "description": "1-2 sentence overview",
-  "tiles": [
-    {
-      "slug": "kebab-slug",
-      "title": "Atomic Concept",
-      "conceptScope": "One plain-English sentence.",
-      "biomeName": "Convexity Cove",
-      "tileType": "island",
-      "gridX": 6,
-      "gridY": 2,
-      "prerequisiteSlugs": []
-    }
-  ]
-}`;
+{"title":"${(wave1.title || 'Course Title').replace(/"/g, '')}","description":"1-2 sentence overview","tiles":[{"slug":"kebab-slug","title":"Atomic Concept","conceptScope":"One plain-English sentence.","biomeName":"Convexity Cove","tileType":"island","gridX":6,"gridY":2,"prerequisiteSlugs":[]}]}`;
 
   const wave2 = await callGroqJson<BlueprintPayload>(
     wave2Prompt,
     JSON.stringify({
       alreadyPlannedTitles: w1Tiles.map((t) => t.title),
-      sourceMarkdown: rawMarkdown.slice(0, 6500),
+      sourceMarkdown: rawMarkdown.slice(0, 4800),
     }),
-    3800
+    2100
   );
   const w2Tiles = Array.isArray(wave2.tiles) ? wave2.tiles : [];
 
@@ -399,7 +371,6 @@ function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
       let px = startX;
       let py = startY;
 
-      // Always check if (startX, startY) is already occupied (e.g., when merging into an existing island)
       if (i > 0 || occupied.has(`${px},${py}`)) {
         const candidates: [number, number][] = [];
         for (const [bx, by] of placedCoords) {
@@ -438,7 +409,6 @@ function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
               }
             }
           }
-          // Absolute guarantee: find any unoccupied coordinate if completely surrounded
           if (!found) {
             let fallbackX = startX;
             while (occupied.has(`${fallbackX},${startY}`)) {
@@ -559,7 +529,6 @@ function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
 
       islandCoordsList.push(growOrganicIsland(chunk, lx, ly, iIdx, false));
     } else {
-      // Merge onto existing Island 0 using its existing coordinates so (0,0) is never duplicated
       islandCoordsList[0] = growOrganicIsland(
         chunk,
         0,
@@ -634,7 +603,6 @@ function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
     });
   }
 
-  // Final deduplication safety guard before DB insert
   const finalCoords = new Set<string>();
   const finalSlugs = new Set<string>();
   return result.filter((item, idx) => {
@@ -938,14 +906,12 @@ Format rules:
 - Keep total output around 900-1,600 words so it generates cleanly and maps to a rich 20-36 tile archipelago.
 
 Respond ONLY with valid JSON:
-{
-  "markdown": "# Course Title\\n\\n..."
-}`;
+{"markdown":"# Course Title\\n\\n..."}`;
 
   const res = await callGroqJson<{ markdown?: string }>(
     systemPrompt,
-    rawInput.slice(0, 7500),
-    3800
+    rawInput.slice(0, 6200),
+    2400
   );
 
   if (!res.markdown || res.markdown.trim().length < 30) {
@@ -1014,15 +980,7 @@ Rules:
 - Keep titles 2-4 words and conceptScope 1 plain-English sentence (avoid backslashes in JSON strings).
 
 Respond ONLY with valid JSON:
-{
-  "subTiles": [
-    {
-      "slug": "kebab-slug",
-      "title": "Sub-Concept Title",
-      "conceptScope": "One plain-English sentence."
-    }
-  ]
-}`;
+{"subTiles":[{"slug":"kebab-slug","title":"Sub-Concept Title","conceptScope":"One plain-English sentence."}]}`;
 
   const generated = await callGroqJson<{
     subTiles?: { slug: string; title: string; conceptScope: string }[];
@@ -1033,9 +991,9 @@ Respond ONLY with valid JSON:
       parentTitle: targetBlock.title,
       parentScope: targetBlock.conceptScope,
       biomeName: targetBlock.biomeName,
-      courseContext: (course?.sourceMarkdown ?? '').slice(0, 2000),
+      courseContext: (course?.sourceMarkdown ?? '').slice(0, 1800),
     }),
-    1500
+    1200
   );
 
   const subTiles = Array.isArray(generated.subTiles) ? generated.subTiles.slice(0, 4) : [];
@@ -1149,7 +1107,7 @@ export async function refreshAllCourses() {
   for (let cIdx = 0; cIdx < allCourses.length; cIdx++) {
     const course = allCourses[cIdx];
     if (cIdx > 0) {
-      await sleep(1500);
+      await sleep(3500);
     }
 
     const existingBlocks = await db
