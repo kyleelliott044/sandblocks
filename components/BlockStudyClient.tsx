@@ -955,6 +955,8 @@ export default function BlockStudyClient({
                     spec={activeQuestion.pixelArt}
                     seedText={`${block.title}-${activeQuestion.prompt}`}
                     domain={courseDomain}
+                    answered={answered}
+                    isCorrect={lastAnswerCorrect}
                   />
                 </div>
               </div>
@@ -1232,6 +1234,11 @@ export default function BlockStudyClient({
                           spec={activeInfiniteQuestion.pixelArt}
                           seedText={`${block.title}-${activeInfiniteQuestion.prompt}`}
                           domain={courseDomain}
+                          answered={infiniteAnswered}
+                          isCorrect={
+                            infiniteSelected ===
+                            Number(activeInfiniteQuestion.correctIndex ?? 0)
+                          }
                         />
                       </div>
                     </div>
