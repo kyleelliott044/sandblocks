@@ -29,7 +29,8 @@ function drawLine(
   x1: number,
   y1: number,
   c: CellColor,
-  thick = false
+  thick = false,
+  dashed = false
 ) {
   let xi0 = Math.round(x0);
   let yi0 = Math.round(y0);
@@ -41,13 +42,17 @@ function drawLine(
   const sx = xi0 < xi1 ? 1 : -1;
   const sy = yi0 < yi1 ? 1 : -1;
   let err = dx - dy;
+  let step = 0;
 
   while (true) {
-    setPixel(grid, xi0, yi0, c);
-    if (thick) {
-      setPixel(grid, xi0 + 1, yi0, c);
-      setPixel(grid, xi0, yi0 + 1, c);
+    if (!dashed || Math.floor(step / 2) % 2 === 0) {
+      setPixel(grid, xi0, yi0, c);
+      if (thick) {
+        setPixel(grid, xi0 + 1, yi0, c);
+        setPixel(grid, xi0, yi0 + 1, c);
+      }
     }
+    step++;
     if (xi0 === xi1 && yi0 === yi1) break;
     const e2 = 2 * err;
     if (e2 > -dy) {
@@ -59,6 +64,39 @@ function drawLine(
       yi0 += sy;
     }
   }
+}
+
+function drawArrow(
+  grid: CellColor[][],
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  c: CellColor
+) {
+  drawLine(grid, x0, y0, x1, y1, c, true, false);
+  const angle = Math.atan2(y1 - y0, x1 - x0);
+  const headLen = 5;
+  const a1 = angle + Math.PI * 0.8;
+  const a2 = angle - Math.PI * 0.8;
+  drawLine(
+    grid,
+    x1,
+    y1,
+    x1 + headLen * Math.cos(a1),
+    y1 + headLen * Math.sin(a1),
+    c,
+    false
+  );
+  drawLine(
+    grid,
+    x1,
+    y1,
+    x1 + headLen * Math.cos(a2),
+    y1 + headLen * Math.sin(a2),
+    c,
+    false
+  );
 }
 
 function drawRect(
@@ -171,7 +209,6 @@ function hashSeed(text: string): number {
   return hash;
 }
 
-/** Rejects lazy AI specs that only draw axes + a single dot so rich contextual presets take over */
 function isSubstantiveSpec(spec?: PixelArtSpec): spec is PixelArtSpec {
   if (!spec || !Array.isArray(spec.primitives) || spec.primitives.length === 0) {
     return false;
@@ -184,337 +221,344 @@ function isSubstantiveSpec(spec?: PixelArtSpec): spec is PixelArtSpec {
   return true;
 }
 
-const ECON_PRESETS: Record<string, PixelArtSpec> = {
-  gdp_deflator: {
-    caption: 'NOMINAL VS REAL',
-    primitives: [
-      { op: 'axes', ox: 8, oy: 54 },
-      // Nominal GDP bar (tall charcoal)
-      { op: 'rect', x: 14, y: 12, w: 10, h: 42, c: 1 },
-      // Deflator index marker bar (soft rose)
-      { op: 'rect', x: 28, y: 24, w: 10, h: 30, c: 3 },
-      // Real GDP bar (crimson adjusted)
-      { op: 'rect', x: 42, y: 20, w: 10, h: 34, c: 2 },
-      { op: 'line', x1: 14, y1: 20, x2: 52, y2: 20, c: 2 },
-    ],
-  },
-  value_added: {
-    caption: 'VALUE ADDED',
-    primitives: [
-      { op: 'axes', ox: 8, oy: 54 },
-      // Intermediate input stage
-      { op: 'rect', x: 13, y: 38, w: 11, h: 16, c: 3 },
-      // Value added increment
-      { op: 'rect', x: 27, y: 22, w: 11, h: 16, c: 2 },
-      { op: 'rect', x: 27, y: 38, w: 11, h: 16, c: 3 },
-      // Final market value (equals sum of value added)
-      { op: 'rect', x: 41, y: 22, w: 11, h: 32, c: 1 },
-    ],
-  },
-  equilibrium_shift: {
-    caption: 'EQUILIBRIUM SHIFT',
-    primitives: [
-      { op: 'axes', ox: 9, oy: 54 },
-      { op: 'line', x1: 14, y1: 14, x2: 52, y2: 48, c: 1 },
-      { op: 'line', x1: 14, y1: 48, x2: 46, y2: 14, c: 3 },
-      { op: 'line', x1: 22, y1: 50, x2: 54, y2: 16, c: 2 },
-      { op: 'dot', x: 36, y: 34, r: 2, c: 2 },
-    ],
-  },
-  ppf_frontier: {
-    caption: 'PPF TRADEOFF',
-    primitives: [
-      { op: 'axes', ox: 9, oy: 54 },
-      {
-        op: 'curve',
-        fillUnder: true,
-        points: [
-          [10, 12],
-          [24, 15],
-          [37, 23],
-          [46, 36],
-          [51, 53],
-        ],
-        c: 2,
-      },
-      { op: 'dot', x: 37, y: 23, r: 2, c: 1 },
-      { op: 'dot', x: 24, y: 36, r: 2, c: 1 },
-    ],
-  },
-  welfare_wedge: {
-    caption: 'SURPLUS & DWL',
-    primitives: [
-      { op: 'axes', ox: 9, oy: 54 },
-      { op: 'line', x1: 13, y1: 12, x2: 53, y2: 50, c: 1 },
-      { op: 'line', x1: 13, y1: 50, x2: 53, y2: 12, c: 1 },
-      // Tax wedge vertical bar & deadweight triangle
-      { op: 'rect', x: 25, y: 24, w: 8, h: 14, c: 2 },
-      { op: 'rect', x: 13, y: 24, w: 12, h: 7, c: 3 },
-    ],
-  },
-  growth_trend: {
-    caption: 'MACRO GROWTH',
-    primitives: [
-      { op: 'axes', ox: 8, oy: 54 },
-      // Potential GDP trend line
-      { op: 'line', x1: 10, y1: 46, x2: 55, y2: 14, c: 1 },
-      // Business cycle oscillation
-      {
-        op: 'curve',
-        points: [
-          [10, 48],
-          [19, 34],
-          [28, 39],
-          [38, 20],
-          [47, 25],
-          [55, 11],
-        ],
-        c: 2,
-      },
-    ],
-  },
+type ProceduralPreset = {
+  caption: string;
+  render: () => CellColor[][];
 };
 
-const MATH_PRESETS: Record<string, PixelArtSpec> = {
-  convergence: {
-    caption: 'CONVERGENCE BAND',
-    primitives: [
-      { op: 'axes', ox: 8, oy: 54 },
-      { op: 'rect', x: 9, y: 20, w: 48, h: 12, c: 3 },
-      { op: 'line', x1: 9, y1: 26, x2: 56, y2: 26, c: 1 },
-      { op: 'dot', x: 14, y: 10, r: 2, c: 2 },
-      { op: 'dot', x: 22, y: 42, r: 2, c: 2 },
-      { op: 'dot', x: 30, y: 18, r: 2, c: 2 },
-      { op: 'dot', x: 38, y: 29, r: 2, c: 2 },
-      { op: 'dot', x: 46, y: 24, r: 2, c: 2 },
-      { op: 'dot', x: 53, y: 26, r: 2, c: 2 },
-    ],
-  },
-  riemann: {
-    caption: 'RIEMANN PARTITION',
-    primitives: [
-      { op: 'axes', ox: 8, oy: 54 },
-      { op: 'rect', x: 12, y: 42, w: 7, h: 12, c: 3 },
-      { op: 'rect', x: 20, y: 34, w: 7, h: 20, c: 3 },
-      { op: 'rect', x: 28, y: 24, w: 7, h: 30, c: 3 },
-      { op: 'rect', x: 36, y: 16, w: 7, h: 38, c: 3 },
-      { op: 'rect', x: 44, y: 10, w: 7, h: 44, c: 3 },
-      {
-        op: 'curve',
-        points: [
-          [10, 46],
-          [22, 36],
-          [34, 24],
-          [46, 12],
-          [54, 7],
-        ],
-        c: 2,
-      },
-    ],
-  },
-  projection: {
-    caption: 'VECTOR PROJECTION',
-    primitives: [
-      { op: 'axes', ox: 10, oy: 52 },
-      { op: 'line', x1: 10, y1: 52, x2: 52, y2: 40, c: 1 },
-      { op: 'line', x1: 10, y1: 52, x2: 36, y2: 14, c: 2 },
-      { op: 'line', x1: 36, y1: 14, x2: 42, y2: 43, c: 3 },
-      { op: 'dot', x: 42, y: 43, r: 2, c: 2 },
-    ],
-  },
-  eigen_ellipse: {
-    caption: 'EIGEN-TRANSFORM',
-    primitives: [
-      { op: 'axes', ox: 32, oy: 32 },
-      { op: 'circle', cx: 32, cy: 32, r: 18, fill: false, c: 3 },
-      { op: 'line', x1: 32, y1: 32, x2: 49, y2: 18, c: 2 },
-      { op: 'line', x1: 32, y1: 32, x2: 20, y2: 22, c: 1 },
-      { op: 'dot', x: 49, y: 18, r: 2, c: 2 },
-      { op: 'dot', x: 20, y: 22, r: 2, c: 1 },
-    ],
-  },
-  tangent_slope: {
-    caption: 'TANGENT SLOPE',
-    primitives: [
-      { op: 'axes', ox: 8, oy: 54 },
-      {
-        op: 'curve',
-        points: [
-          [12, 48],
-          [22, 44],
-          [32, 34],
-          [42, 20],
-          [50, 8],
-        ],
-        c: 1,
-      },
-      { op: 'line', x1: 18, y1: 52, x2: 48, y2: 12, c: 2 },
-      { op: 'dot', x: 32, y: 34, r: 2, c: 2 },
-    ],
-  },
+function makePreset(
+  caption: string,
+  drawFn: (grid: CellColor[][]) => void
+): ProceduralPreset {
+  return {
+    caption,
+    render: () => {
+      const g = createGrid();
+      drawFn(g);
+      return g;
+    },
+  };
+}
+
+const ECON_PRESETS: Record<string, ProceduralPreset> = {
+  gdp_deflator: makePreset('NOMINAL VS REAL', (g) => {
+    drawLine(g, 8, 4, 8, 56, 1);
+    drawLine(g, 6, 54, 58, 54, 1);
+    drawRect(g, 13, 12, 10, 42, 1);
+    drawRect(g, 27, 25, 10, 29, 3);
+    drawRect(g, 41, 21, 10, 33, 2);
+    drawLine(g, 13, 21, 51, 21, 2, false, true);
+  }),
+  value_added: makePreset('VALUE ADDED', (g) => {
+    drawLine(g, 8, 4, 8, 56, 1);
+    drawLine(g, 6, 54, 58, 54, 1);
+    drawRect(g, 12, 38, 10, 16, 3);
+    drawArrow(g, 22, 46, 27, 38, 1);
+    drawRect(g, 27, 38, 10, 16, 3);
+    drawRect(g, 27, 22, 10, 16, 2);
+    drawArrow(g, 37, 30, 42, 22, 1);
+    drawRect(g, 42, 22, 10, 32, 1);
+  }),
+  equilibrium_shift: makePreset('EQUILIBRIUM SHIFT', (g) => {
+    drawLine(g, 9, 4, 9, 56, 1);
+    drawLine(g, 6, 54, 58, 54, 1);
+    drawLine(g, 13, 14, 51, 48, 1, true);
+    drawLine(g, 13, 48, 44, 14, 3, true);
+    drawLine(g, 22, 50, 53, 16, 2, true);
+    drawArrow(g, 26, 34, 34, 34, 2);
+    drawCircle(g, 37, 34, 2.5, true, 2);
+  }),
+  price_control: makePreset('PRICE CEILING', (g) => {
+    drawLine(g, 9, 4, 9, 56, 1);
+    drawLine(g, 6, 54, 58, 54, 1);
+    drawLine(g, 13, 13, 52, 50, 1, true);
+    drawLine(g, 13, 50, 52, 13, 1, true);
+    // Binding ceiling below equilibrium
+    drawLine(g, 9, 40, 55, 40, 2, true);
+    drawRect(g, 22, 40, 20, 4, 3);
+    drawCircle(g, 22, 40, 2, true, 2);
+    drawCircle(g, 42, 40, 2, true, 2);
+  }),
+  ppf_frontier: makePreset('PPF FRONTIER', (g) => {
+    drawLine(g, 9, 4, 9, 56, 1);
+    drawLine(g, 6, 54, 58, 54, 1);
+    const pts = [
+      [10, 12],
+      [24, 15],
+      [37, 23],
+      [46, 36],
+      [51, 53],
+    ];
+    for (let i = 0; i < pts.length - 1; i++) {
+      drawLine(g, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], 2, true);
+    }
+    drawLine(g, 9, 23, 37, 23, 3, false, true);
+    drawLine(g, 37, 23, 37, 54, 3, false, true);
+    drawCircle(g, 37, 23, 2.5, true, 1);
+    drawCircle(g, 22, 36, 2, true, 3);
+  }),
+  phillips_curve: makePreset('PHILLIPS CURVE', (g) => {
+    drawLine(g, 9, 4, 9, 56, 1);
+    drawLine(g, 6, 54, 58, 54, 1);
+    drawLine(g, 34, 8, 34, 54, 1, false, true);
+    const pts = [
+      [14, 12],
+      [21, 26],
+      [30, 38],
+      [42, 45],
+      [54, 49],
+    ];
+    for (let i = 0; i < pts.length - 1; i++) {
+      drawLine(g, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], 2, true);
+    }
+    drawCircle(g, 34, 41, 2.5, true, 2);
+  }),
+  welfare_wedge: makePreset('SURPLUS & DWL', (g) => {
+    drawLine(g, 9, 4, 9, 56, 1);
+    drawLine(g, 6, 54, 58, 54, 1);
+    drawLine(g, 13, 12, 53, 50, 1, true);
+    drawLine(g, 13, 50, 53, 12, 1, true);
+    drawRect(g, 24, 23, 9, 16, 2);
+    drawRect(g, 10, 23, 14, 8, 3);
+  }),
 };
 
-const FINANCE_PRESETS: Record<string, PixelArtSpec> = {
-  cash_flows: {
-    caption: 'CASH FLOW & YIELD',
-    primitives: [
-      { op: 'bars', values: [14, 14, 14, 14, 14, 52], c: 2 },
-      {
-        op: 'curve',
-        points: [
-          [10, 44],
-          [24, 34],
-          [40, 26],
-          [55, 22],
-        ],
-        c: 1,
-      },
-    ],
-  },
-  option_payoff: {
-    caption: 'OPTION PAYOFF',
-    primitives: [
-      { op: 'axes', ox: 9, oy: 42 },
-      // Long call hockey-stick payoff
-      { op: 'line', x1: 10, y1: 48, x2: 32, y2: 48, c: 1 },
-      { op: 'line', x1: 32, y1: 48, x2: 54, y2: 14, c: 2 },
-      { op: 'dot', x: 32, y: 48, r: 2, c: 2 },
-    ],
-  },
-  convexity: {
-    caption: 'PRICE-YIELD CONVEX',
-    primitives: [
-      { op: 'axes', ox: 9, oy: 54 },
-      {
-        op: 'curve',
-        points: [
-          [13, 12],
-          [21, 27],
-          [32, 38],
-          [44, 45],
-          [55, 49],
-        ],
-        c: 2,
-      },
-      // Linear duration tangent
-      { op: 'line', x1: 15, y1: 21, x2: 50, y2: 53, c: 1 },
-      { op: 'dot', x: 32, y: 38, r: 2, c: 2 },
-    ],
-  },
-  frontier: {
-    caption: 'EFFICIENT FRONTIER',
-    primitives: [
-      { op: 'axes', ox: 9, oy: 54 },
-      {
-        op: 'curve',
-        points: [
-          [24, 46],
-          [18, 36],
-          [22, 24],
-          [34, 15],
-          [52, 10],
-        ],
-        c: 2,
-      },
-      { op: 'dot', x: 30, y: 34, r: 2, c: 3 },
-      { op: 'dot', x: 38, y: 28, r: 2, c: 3 },
-      { op: 'dot', x: 34, y: 15, r: 2, c: 1 },
-    ],
-  },
+const MATH_PRESETS: Record<string, ProceduralPreset> = {
+  convergence: makePreset('EPSILON BAND', (g) => {
+    drawLine(g, 8, 4, 8, 56, 1);
+    drawLine(g, 6, 54, 58, 54, 1);
+    drawRect(g, 9, 20, 48, 12, 3);
+    drawLine(g, 9, 26, 56, 26, 1, false, true);
+    drawCircle(g, 14, 10, 2, true, 2);
+    drawCircle(g, 22, 43, 2, true, 2);
+    drawCircle(g, 30, 17, 2, true, 2);
+    drawCircle(g, 38, 29, 2, true, 2);
+    drawCircle(g, 46, 24, 2, true, 2);
+    drawCircle(g, 53, 26, 2, true, 2);
+  }),
+  riemann: makePreset('RIEMANN SUM', (g) => {
+    drawLine(g, 8, 4, 8, 56, 1);
+    drawLine(g, 6, 54, 58, 54, 1);
+    drawRect(g, 12, 42, 7, 12, 3);
+    drawRect(g, 20, 34, 7, 20, 3);
+    drawRect(g, 28, 24, 7, 30, 3);
+    drawRect(g, 36, 16, 7, 38, 3);
+    drawRect(g, 44, 10, 7, 44, 3);
+    const pts = [
+      [10, 46],
+      [22, 36],
+      [34, 24],
+      [46, 12],
+      [54, 7],
+    ];
+    for (let i = 0; i < pts.length - 1; i++) {
+      drawLine(g, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], 2, true);
+    }
+  }),
+  projection: makePreset('ORTHO PROJECTION', (g) => {
+    drawLine(g, 10, 6, 10, 56, 1);
+    drawLine(g, 6, 52, 58, 52, 1);
+    drawArrow(g, 10, 52, 53, 40, 1);
+    drawArrow(g, 10, 52, 36, 14, 2);
+    drawLine(g, 36, 14, 42, 43, 3, false, true);
+    drawCircle(g, 42, 43, 2.5, true, 2);
+  }),
+  eigen_ellipse: makePreset('EIGEN-BASIS', (g) => {
+    drawLine(g, 32, 4, 32, 60, 1);
+    drawLine(g, 4, 32, 60, 32, 1);
+    drawCircle(g, 32, 32, 19, false, 3);
+    drawArrow(g, 32, 32, 49, 17, 2);
+    drawArrow(g, 32, 32, 19, 21, 1);
+  }),
+  tangent_slope: makePreset('TANGENT & SECANT', (g) => {
+    drawLine(g, 8, 4, 8, 56, 1);
+    drawLine(g, 6, 54, 58, 54, 1);
+    const pts = [
+      [12, 48],
+      [22, 44],
+      [32, 34],
+      [42, 20],
+      [50, 8],
+    ];
+    for (let i = 0; i < pts.length - 1; i++) {
+      drawLine(g, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], 1, true);
+    }
+    drawLine(g, 18, 52, 48, 12, 2, true);
+    drawCircle(g, 32, 34, 2.5, true, 2);
+  }),
+  discontinuity: makePreset('JUMP LIMIT', (g) => {
+    drawLine(g, 8, 4, 8, 56, 1);
+    drawLine(g, 6, 54, 58, 54, 1);
+    drawLine(g, 32, 8, 32, 54, 3, false, true);
+    drawLine(g, 11, 42, 30, 34, 1, true);
+    drawCircle(g, 32, 33, 2.5, false, 1);
+    drawLine(g, 32, 18, 54, 12, 2, true);
+    drawCircle(g, 32, 18, 2.5, true, 2);
+  }),
 };
 
-const MISC_PRESETS: PixelArtSpec[] = [
-  {
-    caption: 'CONCEPT SCHEMATIC',
-    primitives: [
-      { op: 'rect', x: 10, y: 12, w: 16, h: 14, c: 2 },
-      { op: 'rect', x: 38, y: 12, w: 16, h: 14, c: 1 },
-      { op: 'rect', x: 24, y: 38, w: 16, h: 14, c: 2 },
-      { op: 'line', x1: 18, y1: 26, x2: 32, y2: 38, c: 1 },
-      { op: 'line', x1: 46, y1: 26, x2: 32, y2: 38, c: 2 },
-    ],
-  },
-  {
-    caption: 'CAUSAL PIPELINE',
-    primitives: [
-      { op: 'rect', x: 6, y: 25, w: 13, h: 14, c: 1 },
-      { op: 'line', x1: 19, y1: 32, x2: 25, y2: 32, c: 2 },
-      { op: 'rect', x: 25, y: 25, w: 14, h: 14, c: 2 },
-      { op: 'line', x1: 39, y1: 32, x2: 45, y2: 32, c: 2 },
-      { op: 'rect', x: 45, y: 25, w: 13, h: 14, c: 1 },
-    ],
-  },
-  {
-    caption: 'QUADRANT MATRIX',
-    primitives: [
-      { op: 'axes', ox: 32, oy: 32 },
-      { op: 'rect', x: 36, y: 12, w: 16, h: 16, c: 2 },
-      { op: 'rect', x: 12, y: 36, w: 16, h: 16, c: 3 },
-      { op: 'dot', x: 44, y: 20, r: 2, c: 1 },
-    ],
-  },
+const FINANCE_PRESETS: Record<string, ProceduralPreset> = {
+  cash_flows: makePreset('BOND CASH FLOWS', (g) => {
+    drawLine(g, 7, 54, 57, 54, 1);
+    [12, 12, 12, 12, 44].forEach((h, idx) => {
+      drawRect(g, 11 + idx * 9, 54 - h, 6, h, idx === 4 ? 2 : 3);
+    });
+    drawArrow(g, 12, 20, 48, 10, 1);
+  }),
+  option_payoff: makePreset('OPTION PAYOFF', (g) => {
+    drawLine(g, 9, 4, 9, 58, 1);
+    drawLine(g, 6, 44, 58, 44, 1);
+    drawLine(g, 10, 49, 32, 49, 1, true);
+    drawLine(g, 32, 49, 54, 14, 2, true);
+    drawLine(g, 32, 14, 32, 54, 3, false, true);
+    drawCircle(g, 32, 49, 2.5, true, 2);
+  }),
+  convexity: makePreset('CONVEXITY ARC', (g) => {
+    drawLine(g, 9, 4, 9, 56, 1);
+    drawLine(g, 6, 54, 58, 54, 1);
+    const pts = [
+      [13, 12],
+      [21, 27],
+      [32, 38],
+      [44, 45],
+      [55, 49],
+    ];
+    for (let i = 0; i < pts.length - 1; i++) {
+      drawLine(g, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], 2, true);
+    }
+    drawLine(g, 15, 21, 50, 53, 1, false, true);
+    drawCircle(g, 32, 38, 2.5, true, 2);
+  }),
+  frontier: makePreset('EFFICIENT FRONTIER', (g) => {
+    drawLine(g, 9, 4, 9, 56, 1);
+    drawLine(g, 6, 54, 58, 54, 1);
+    const pts = [
+      [24, 46],
+      [18, 36],
+      [22, 24],
+      [34, 15],
+      [52, 10],
+    ];
+    for (let i = 0; i < pts.length - 1; i++) {
+      drawLine(g, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], 2, true);
+    }
+    drawCircle(g, 30, 34, 2, true, 3);
+    drawCircle(g, 39, 27, 2, true, 3);
+    drawCircle(g, 34, 15, 2.5, true, 1);
+  }),
+};
+
+const MISC_PRESETS: ProceduralPreset[] = [
+  makePreset('CONCEPT TREE', (g) => {
+    drawRect(g, 24, 8, 16, 12, 2);
+    drawLine(g, 32, 20, 16, 36, 1, true);
+    drawLine(g, 32, 20, 48, 36, 1, true);
+    drawRect(g, 8, 36, 16, 14, 1);
+    drawRect(g, 40, 36, 16, 14, 3);
+  }),
+  makePreset('CAUSAL CHAIN', (g) => {
+    drawRect(g, 5, 24, 13, 15, 1);
+    drawArrow(g, 18, 31, 25, 31, 2);
+    drawRect(g, 25, 24, 14, 15, 2);
+    drawArrow(g, 39, 31, 46, 31, 2);
+    drawRect(g, 46, 24, 13, 15, 1);
+  }),
+  makePreset('DECISION MATRIX', (g) => {
+    drawLine(g, 32, 6, 32, 58, 1);
+    drawLine(g, 6, 32, 58, 32, 1);
+    drawRect(g, 36, 11, 17, 17, 2);
+    drawRect(g, 11, 36, 17, 17, 3);
+    drawCircle(g, 44, 19, 2.5, true, 1);
+  }),
 ];
 
-/** Contextual keyword + deterministic hash 64x64 fallback art */
-function buildFallbackSpec(seedText: string, domain: CourseDomain): PixelArtSpec {
+function buildContextualGrid(seedText: string, domain: CourseDomain): {
+  caption: string;
+  grid: CellColor[][];
+} {
   const lower = seedText.toLowerCase();
   const hash = hashSeed(seedText);
 
   if (domain === 'econ') {
     if (/\b(deflator|nominal|real gdp|cpi|inflation|price index)\b/.test(lower)) {
-      return ECON_PRESETS.gdp_deflator;
+      const p = ECON_PRESETS.gdp_deflator;
+      return { caption: p.caption, grid: p.render() };
     }
     if (/\b(value added|intermediate|final good|farmer|tailor|stages)\b/.test(lower)) {
-      return ECON_PRESETS.value_added;
+      const p = ECON_PRESETS.value_added;
+      return { caption: p.caption, grid: p.render() };
+    }
+    if (/\b(ceiling|floor|shortage|surplus|binding|minimum wage|rent control)\b/.test(lower)) {
+      const p = ECON_PRESETS.price_control;
+      return { caption: p.caption, grid: p.render() };
+    }
+    if (/\b(phillips|unemployment|nairu|stagflation)\b/.test(lower)) {
+      const p = ECON_PRESETS.phillips_curve;
+      return { caption: p.caption, grid: p.render() };
     }
     if (/\b(ppf|production possibilities|opportunity cost|frontier)\b/.test(lower)) {
-      return ECON_PRESETS.ppf_frontier;
+      const p = ECON_PRESETS.ppf_frontier;
+      return { caption: p.caption, grid: p.render() };
     }
-    if (/\b(tax|subsidy|deadweight|welfare|surplus|tariff|quota)\b/.test(lower)) {
-      return ECON_PRESETS.welfare_wedge;
+    if (/\b(tax|subsidy|deadweight|welfare|tariff|quota)\b/.test(lower)) {
+      const p = ECON_PRESETS.welfare_wedge;
+      return { caption: p.caption, grid: p.render() };
     }
-    if (/\b(growth|recession|business cycle|potential|unemployment|okun)\b/.test(lower)) {
-      return ECON_PRESETS.growth_trend;
-    }
-    const econList = Object.values(ECON_PRESETS);
-    return econList[hash % econList.length];
+    const list = Object.values(ECON_PRESETS);
+    const picked = list[hash % list.length];
+    return { caption: picked.caption, grid: picked.render() };
   }
 
   if (domain === 'math') {
-    if (/\b(epsilon|delta|converg|limit|sequence|cauchy|neighborhood)\b/.test(lower)) {
-      return MATH_PRESETS.convergence;
+    if (/\b(epsilon|delta|converg|sequence|cauchy|neighborhood)\b/.test(lower)) {
+      const p = MATH_PRESETS.convergence;
+      return { caption: p.caption, grid: p.render() };
     }
-    if (/\b(integral|riemann|partition|area|sum|upper|lower)\b/.test(lower)) {
-      return MATH_PRESETS.riemann;
+    if (/\b(discontin|jump|removable|piecewise|one-sided)\b/.test(lower)) {
+      const p = MATH_PRESETS.discontinuity;
+      return { caption: p.caption, grid: p.render() };
+    }
+    if (/\b(integral|riemann|partition|area|upper|lower)\b/.test(lower)) {
+      const p = MATH_PRESETS.riemann;
+      return { caption: p.caption, grid: p.render() };
     }
     if (/\b(project|orthogonal|inner product|gram|subspace|span|dot product)\b/.test(lower)) {
-      return MATH_PRESETS.projection;
+      const p = MATH_PRESETS.projection;
+      return { caption: p.caption, grid: p.render() };
     }
     if (/\b(eigen|diagonaliz|matrix|symmetric|spectral|determinant)\b/.test(lower)) {
-      return MATH_PRESETS.eigen_ellipse;
+      const p = MATH_PRESETS.eigen_ellipse;
+      return { caption: p.caption, grid: p.render() };
     }
     if (/\b(derivative|tangent|slope|differentiab|mean value)\b/.test(lower)) {
-      return MATH_PRESETS.tangent_slope;
+      const p = MATH_PRESETS.tangent_slope;
+      return { caption: p.caption, grid: p.render() };
     }
-    const mathList = Object.values(MATH_PRESETS);
-    return mathList[hash % mathList.length];
+    const list = Object.values(MATH_PRESETS);
+    const picked = list[hash % list.length];
+    return { caption: picked.caption, grid: picked.render() };
   }
 
   if (domain === 'finance') {
     if (/\b(option|call|put|strike|payoff|black-scholes|hedge)\b/.test(lower)) {
-      return FINANCE_PRESETS.option_payoff;
+      const p = FINANCE_PRESETS.option_payoff;
+      return { caption: p.caption, grid: p.render() };
     }
     if (/\b(convexity|duration|bond price|yield change)\b/.test(lower)) {
-      return FINANCE_PRESETS.convexity;
+      const p = FINANCE_PRESETS.convexity;
+      return { caption: p.caption, grid: p.render() };
     }
     if (/\b(portfolio|frontier|sharpe|variance|diversif|capm|beta)\b/.test(lower)) {
-      return FINANCE_PRESETS.frontier;
+      const p = FINANCE_PRESETS.frontier;
+      return { caption: p.caption, grid: p.render() };
     }
-    const finList = Object.values(FINANCE_PRESETS);
-    return finList[hash % finList.length];
+    const list = Object.values(FINANCE_PRESETS);
+    const picked = list[hash % list.length];
+    return { caption: picked.caption, grid: picked.render() };
   }
 
-  return MISC_PRESETS[hash % MISC_PRESETS.length];
+  const picked = MISC_PRESETS[hash % MISC_PRESETS.length];
+  return { caption: picked.caption, grid: picked.render() };
 }
 
 export default function PixelArtCanvas({
@@ -526,17 +570,15 @@ export default function PixelArtCanvas({
   seedText?: string;
   domain?: CourseDomain;
 }) {
-  const resolvedSpec = useMemo(() => {
+  const { caption, grid } = useMemo(() => {
     if (isSubstantiveSpec(spec)) {
-      return spec;
+      return {
+        caption: spec.caption || 'DIAGRAM',
+        grid: rasterizePrimitives(spec.primitives),
+      };
     }
-    return buildFallbackSpec(seedText, domain);
+    return buildContextualGrid(seedText, domain);
   }, [spec, seedText, domain]);
-
-  const grid = useMemo(
-    () => rasterizePrimitives(resolvedSpec.primitives),
-    [resolvedSpec]
-  );
 
   return (
     <div className="flex w-[148px] shrink-0 flex-col items-center rounded-xl border-2 border-neutral-900 bg-white p-2.5 shadow-[3px_3px_0px_#dc2626] sm:w-[164px]">
@@ -546,7 +588,7 @@ export default function PixelArtCanvas({
           64×64
         </span>
         <span className="min-w-0 truncate text-right text-neutral-800">
-          {resolvedSpec.caption || 'DIAGRAM'}
+          {caption}
         </span>
       </div>
 
@@ -554,7 +596,7 @@ export default function PixelArtCanvas({
         viewBox={`0 0 ${GRID_SIZE} ${GRID_SIZE}`}
         shapeRendering="crispEdges"
         className="h-32 w-32 border border-neutral-200 bg-neutral-50/70 sm:h-36 sm:w-36"
-        aria-label={resolvedSpec.caption || '64x64 pixel diagram'}
+        aria-label={caption}
       >
         <defs>
           <pattern id="pixelSubgrid" width="8" height="8" patternUnits="userSpaceOnUse">
