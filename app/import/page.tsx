@@ -26,7 +26,15 @@ export default function ImportCoursePage() {
 
   const headingCount = (markdown.match(/^#{1,4}\s+.+/gm) || []).length;
   const wordCount = markdown.trim() ? markdown.trim().split(/\s+/).length : 0;
-  const willUseTwoWaves = headingCount >= 16 || wordCount >= 750;
+  const estimatedWaves = Math.min(
+    6,
+    Math.max(
+      headingCount >= 18 || wordCount >= 800 ? 2 : 1,
+      Math.ceil(markdown.trim().length / 4600)
+    )
+  );
+  const estimatedMinTiles = Math.max(12, Math.max(headingCount, estimatedWaves * 14));
+  const estimatedMaxTiles = Math.max(estimatedMinTiles + 6, estimatedWaves * 18);
 
   async function handleSynthesizeMarkdown() {
     if (!rawNotes.trim()) return;
@@ -155,7 +163,7 @@ export default function ImportCoursePage() {
                 Step 3 • Review Course Markdown &amp; Forge Map
               </div>
               <p className="mt-1 text-xs text-neutral-600">
-                Each <code className="rounded bg-neutral-100 px-1 font-mono">###</code> section maps directly to a tile on your board. Add or split headings to control map size.
+                Each <code className="rounded bg-neutral-100 px-1 font-mono">###</code> section maps directly to a tile on your board. Add or split headings to scale up to 80+ tiles.
               </p>
             </div>
 
@@ -166,12 +174,14 @@ export default function ImportCoursePage() {
               </span>
               <span
                 className={`rounded-full px-3 py-1 ${
-                  willUseTwoWaves
+                  estimatedWaves > 1
                     ? 'bg-amber-100 text-amber-900'
                     : 'bg-emerald-50 text-emerald-900'
                 }`}
               >
-                {willUseTwoWaves ? '2-Wave Expansion (~30–38 Tiles)' : 'Standard Map (~14–22 Tiles)'}
+                {estimatedWaves > 1
+                  ? `${estimatedWaves}-Wave Archipelago (~${estimatedMinTiles}–${estimatedMaxTiles} Tiles)`
+                  : 'Standard Archipelago (~14–20 Tiles)'}
               </span>
             </div>
           </div>
