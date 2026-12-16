@@ -65,7 +65,6 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Extracts exact cooldown ms from Groq's 429 message ("Please try again in 750ms" or "in 2.4s") or Retry-After header */
 function parseGroqRetryWaitMs(response: Response, detail: string, attemptIndex: number): number {
   const msMatch = detail.match(/try again in\s+(\d+(?:\.\d+)?)\s*ms/i);
   if (msMatch) {
@@ -170,11 +169,40 @@ async function callGroqJson<T>(
   throw new Error(lastError);
 }
 
-function estimateCourseScale(rawMarkdown: string) {
-  const headings = (rawMarkdown.match(/^#{1,4}\s+.+/gm) || []).length;
-  const words = rawMarkdown.trim().split(/\s+/).filter(Boolean).length;
-  const isDense = headings >= 16 || words >= 750;
-  return { headings, words, isDense };
+/** Splits large Markdown outlines cleanly along ## / ### section boundaries into ~4,600-char chunks */
+function splitMarkdownIntoChunks(rawMarkdown: string, targetChunkChars = 4600): string[] {
+  const trimmed = rawMarkdown.trim();
+  if (trimmed.length <= targetChunkChars + 800) {
+    return [trimmed];
+  }
+
+  // Split right before ## or ### headings so atomic concept sections stay intact
+  const sections = trimmed.split(/(?=^#{2,3}\s+)/gm).filter((s) => s.trim().length > 0);
+  if (sections.length <= 1) {
+    const chunks: string[] = [];
+    for (let i = 0; i < trimmed.length; i += targetChunkChars) {
+      chunks.push(trimmed.slice(i, i + targetChunkChars));
+    }
+    return chunks.slice(0, 6);
+  }
+
+  const chunks: string[] = [];
+  let current = '';
+
+  for (const sec of sections) {
+    if (current.length > 0 && current.length + sec.length > targetChunkChars) {
+      chunks.push(current.trim());
+      current = sec;
+    } else {
+      current += (current ? '\n\n' : '') + sec;
+    }
+  }
+  if (current.trim().length > 0) {
+    chunks.push(current.trim());
+  }
+
+  // Cap at 6 waves (~90-110 tiles max) so serverless actions complete reliably
+  return chunks.slice(0, 6);
 }
 
 async function generateSinglePassBlueprint(
@@ -195,68 +223,83 @@ Rules:
 Respond ONLY with valid JSON:
 {"title":"Course Title","description":"1-2 sentence overview","tiles":[{"slug":"kebab-slug","title":"Atomic Concept","conceptScope":"One plain-English sentence.","biomeName":"Epsilon Atoll","tileType":"standard","gridX":0,"gridY":0,"prerequisiteSlugs":[]}]}`;
 
-  return callGroqJson<BlueprintPayload>(systemPrompt, rawMarkdown.slice(0, 5600), 2300);
+  return callGroqJson<BlueprintPayload>(systemPrompt, rawMarkdown, 2400);
 }
 
 async function generateMultiWaveBlueprint(
-  rawMarkdown: string,
+  chunks: string[],
   domain: CourseDomain
 ): Promise<BlueprintPayload> {
-  const wave1Prompt = `Curriculum architect for Sandblocks (WAVE 1 of 2 — Core Archipelago): decompose the foundational and intermediate concepts of this Markdown into 15 to 18 granular atomic tiles.
-${getDomainGuidance(domain)}
-
-Rules:
-1. Keep titles 2-4 words and conceptScope 1 plain-English sentence (no backslashes in JSON strings).
-2. Assign every cluster a whimsical "biomeName" (2-3 words).
-3. Use "standard" for island tiles and "bridge" for 2 inter-island sea crossings.
-
-Respond ONLY with valid JSON:
-{"title":"Course Title","description":"1-2 sentence overview","tiles":[{"slug":"kebab-slug","title":"Atomic Concept","conceptScope":"One plain-English sentence.","biomeName":"Epsilon Atoll","tileType":"standard","gridX":0,"gridY":0,"prerequisiteSlugs":[]}]}`;
-
-  const wave1 = await callGroqJson<BlueprintPayload>(
-    wave1Prompt,
-    rawMarkdown.slice(0, 5200),
-    2200
-  );
-  const w1Tiles = Array.isArray(wave1.tiles) ? wave1.tiles : [];
-
-  await sleep(1400);
-
-  const wave2Prompt = `Curriculum architect for Sandblocks (WAVE 2 of 2 — Outer Islands & Applied Atolls): inspect "alreadyPlannedTitles" and decompose all remaining sub-topics, edge-case traps, counterexamples, and applied case studies into 12 to 16 BRAND-NEW atomic tiles (zero overlap with alreadyPlannedTitles).
-${getDomainGuidance(domain)}
-
-Rules:
-1. Keep titles 2-4 words and conceptScope 1 plain-English sentence (no backslashes in JSON strings).
-2. Include 2-4 applied case-study tiles marked "tileType": "island" and 1-2 "bridge" tiles.
-
-Respond ONLY with valid JSON:
-{"title":"${(wave1.title || 'Course Title').replace(/"/g, '')}","description":"1-2 sentence overview","tiles":[{"slug":"kebab-slug","title":"Atomic Concept","conceptScope":"One plain-English sentence.","biomeName":"Convexity Cove","tileType":"island","gridX":6,"gridY":2,"prerequisiteSlugs":[]}]}`;
-
-  const wave2 = await callGroqJson<BlueprintPayload>(
-    wave2Prompt,
-    JSON.stringify({
-      alreadyPlannedTitles: w1Tiles.map((t) => t.title),
-      sourceMarkdown: rawMarkdown.slice(0, 4800),
-    }),
-    2100
-  );
-  const w2Tiles = Array.isArray(wave2.tiles) ? wave2.tiles : [];
-
-  const seen = new Set<string>();
+  let courseTitle = 'Untitled Sandblocks Course';
+  let courseDescription = 'AI-generated mastery course.';
   const combined: BlueprintTile[] = [];
-  for (const t of [...w1Tiles, ...w2Tiles]) {
-    const key = (t.title || t.slug || '').toLowerCase().trim();
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    combined.push({
-      ...t,
-      slug: `${t.slug || 'tile'}-${combined.length + 1}`,
-    });
+  const seen = new Set<string>();
+
+  for (let wIdx = 0; wIdx < chunks.length; wIdx++) {
+    if (wIdx > 0) {
+      await sleep(1400);
+    }
+
+    const isFirstWave = wIdx === 0;
+    const isLastWave = wIdx === chunks.length - 1;
+    const waveNum = wIdx + 1;
+    const totalWaves = chunks.length;
+
+    const wavePrompt = isFirstWave
+      ? `Curriculum architect for Sandblocks (WAVE 1 of ${totalWaves} — Core Archipelago): decompose EVERY distinct atomic concept/heading in this section of the course outline into granular atomic tiles (14 to 20 tiles).
+${getDomainGuidance(domain)}
+
+Rules:
+1. Keep titles 2-4 words and conceptScope 1 plain-English sentence (no backslashes in JSON strings).
+2. Assign every sub-topic cluster a whimsical "biomeName" (2-3 words).
+3. Use "standard" for island tiles and "bridge" for 1-2 inter-island sea crossings.
+
+Respond ONLY with valid JSON:
+{"title":"Course Title","description":"1-2 sentence overview","tiles":[{"slug":"kebab-slug","title":"Atomic Concept","conceptScope":"One plain-English sentence.","biomeName":"Epsilon Atoll","tileType":"standard","gridX":0,"gridY":0,"prerequisiteSlugs":[]}]}`
+      : `Curriculum architect for Sandblocks (WAVE ${waveNum} of ${totalWaves} — Archipelago Expansion): decompose EVERY distinct concept/heading in this next section of the outline into 12 to 18 BRAND-NEW atomic tiles (zero overlap with alreadyPlannedTitles).
+${getDomainGuidance(domain)}
+
+Rules:
+1. Keep titles 2-4 words and conceptScope 1 plain-English sentence (no backslashes in JSON strings).
+2. Assign every sub-topic cluster a whimsical "biomeName" (2-3 words).
+3. ${
+          isLastWave
+            ? 'Mark 2-4 applied case-study/synthesis tiles as "tileType": "island" and include 1-2 "bridge" tiles.'
+            : 'Use "standard" for island tiles and include 1 "bridge" crossing tile.'
+        }
+
+Respond ONLY with valid JSON:
+{"title":"${courseTitle.replace(/"/g, '')}","description":"1-2 sentence overview","tiles":[{"slug":"kebab-slug","title":"Atomic Concept","conceptScope":"One plain-English sentence.","biomeName":"Convexity Cove","tileType":"standard","gridX":4,"gridY":2,"prerequisiteSlugs":[]}]}`;
+
+    const userPayload = isFirstWave
+      ? chunks[wIdx]
+      : JSON.stringify({
+          alreadyPlannedTitles: combined.slice(-45).map((t) => t.title),
+          outlineChunk: chunks[wIdx],
+        });
+
+    const waveRes = await callGroqJson<BlueprintPayload>(wavePrompt, userPayload, 2300);
+
+    if (isFirstWave) {
+      courseTitle = waveRes.title || courseTitle;
+      courseDescription = waveRes.description || courseDescription;
+    }
+
+    const waveTiles = Array.isArray(waveRes.tiles) ? waveRes.tiles : [];
+    for (const t of waveTiles) {
+      const key = (t.title || t.slug || '').toLowerCase().trim();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      combined.push({
+        ...t,
+        slug: `${t.slug || 'tile'}-${combined.length + 1}`,
+      });
+    }
   }
 
   return {
-    title: wave1.title || wave2.title || 'Untitled Sandblocks Course',
-    description: wave1.description || wave2.description || 'AI-generated mastery course.',
+    title: courseTitle,
+    description: courseDescription,
     tiles: combined,
   };
 }
@@ -265,10 +308,26 @@ async function generateBlueprintFromGroq(
   rawMarkdown: string,
   domain: CourseDomain
 ): Promise<BlueprintPayload> {
-  const { isDense } = estimateCourseScale(rawMarkdown);
-  if (isDense) {
-    return generateMultiWaveBlueprint(rawMarkdown, domain);
+  const headings = (rawMarkdown.match(/^#{1,4}\s+.+/gm) || []).length;
+  const words = rawMarkdown.trim().split(/\s+/).filter(Boolean).length;
+  const chunks = splitMarkdownIntoChunks(rawMarkdown, 4600);
+
+  // If the outline has >= 18 headings even in a single compact chunk, split into 2 waves so every heading gets a tile
+  if (chunks.length === 1 && (headings >= 18 || words >= 800)) {
+    const mid = Math.floor(rawMarkdown.length / 2);
+    const splitAt = rawMarkdown.indexOf('\n#', mid);
+    if (splitAt > 200) {
+      return generateMultiWaveBlueprint(
+        [rawMarkdown.slice(0, splitAt).trim(), rawMarkdown.slice(splitAt).trim()],
+        domain
+      );
+    }
   }
+
+  if (chunks.length > 1) {
+    return generateMultiWaveBlueprint(chunks, domain);
+  }
+
   return generateSinglePassBlueprint(rawMarkdown, domain);
 }
 
@@ -288,10 +347,10 @@ function createSeededRng(seedStr: string) {
 }
 
 /**
- * Sculpts an organic, non-uniform archipelago where EVERY empty cell is ocean water:
- * - Splits tiles into 3 to 5 distinct islands separated by open water channels (>= 1 cell gap)
- * - Grows each island organically via seeded random-walk accretion
- * - Connects islands via single-tile bridges spanning water either horizontally (E/W) or vertically (N/S)
+ * Sculpts an organic, dynamically scaled ocean archipelago supporting courses of any size (10 to 100+ tiles):
+ * - Scales island count dynamically (~6-8 tiles per island, up to 12 islands)
+ * - Connects islands via single-tile bridges spanning water horizontally (E/W) or vertically (N/S)
+ * - Places up to 3 offshore Application Atolls (1-2 tiles each)
  * - Guarantees zero duplicate (gridX, gridY) coordinates
  */
 function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
@@ -305,7 +364,11 @@ function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
     [0, -1],
   ];
 
-  const explicitIslands = rawTiles.filter((t) => t.tileType === 'island').slice(0, 4);
+  // Allow up to 6 Application Atoll tiles (forming up to three 2-tile offshore atolls on big courses)
+  const maxAppTiles = rawTiles.length >= 35 ? 6 : 4;
+  const explicitIslands = rawTiles
+    .filter((t) => t.tileType === 'island')
+    .slice(0, maxAppTiles);
   const explicitIslandSet = new Set(explicitIslands);
   const nonIslandRaw = rawTiles.filter((t) => !explicitIslandSet.has(t));
 
@@ -319,8 +382,11 @@ function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
   const bridgePool = nonIslandRaw.filter((t) => t.tileType === 'bridge');
   const landPool = nonIslandRaw.filter((t) => t.tileType !== 'bridge');
 
+  // Dynamically scale island count (~7 tiles per island, capped at 12 islands) so 50+ tile courses stay breathable
   const numMainIslands =
-    landPool.length >= 24 ? 4 : landPool.length >= 12 ? 3 : landPool.length >= 6 ? 2 : 1;
+    landPool.length < 6
+      ? 1
+      : Math.min(12, Math.max(2, Math.ceil(landPool.length / 7)));
 
   const islandChunks: BlueprintTile[][] = Array.from({ length: numMainIslands }, () => []);
   landPool.forEach((tile, idx) => {
@@ -398,7 +464,7 @@ function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
           [px, py] = candidates[0];
         } else {
           let found = false;
-          for (let r = 1; r <= 20 && !found; r++) {
+          for (let r = 1; r <= 35 && !found; r++) {
             for (let dx = -r; dx <= r && !found; dx++) {
               for (let dy = -r; dy <= r && !found; dy++) {
                 if (canPlaceOnIsland(startX + dx, startY + dy, islandIdx)) {
@@ -458,12 +524,12 @@ function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
     ...branchVectors.slice(0, rot),
   ];
 
-  // 2. Branch subsequent main islands across open water via 1-tile bridges
+  // 2. Branch subsequent main islands across open water via 1-tile bridges,
+  // checking recent islands first and falling back to earlier islands if an endpoint is boxed in
   for (let iIdx = 1; iIdx < islandChunks.length; iIdx++) {
     const chunk = islandChunks[iIdx];
     if (!chunk || chunk.length === 0) continue;
 
-    const parentCoords = islandCoordsList[iIdx - 1] || islandCoordsList[0];
     const [prefDx, prefDy] = rotatedVectors[(iIdx - 1) % rotatedVectors.length];
     const orderedDirs: [number, number][] = [
       [prefDx, prefDy],
@@ -473,36 +539,40 @@ function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
     let chosenBridge: [number, number] | null = null;
     let chosenLanding: [number, number] | null = null;
 
-    const shuffledCoast = [...parentCoords].sort(() => rng() - 0.5);
+    // Try anchoring off the most recent island first, then walk backward through existing islands
+    for (let parentIdx = islandCoordsList.length - 1; parentIdx >= 0 && !chosenBridge; parentIdx--) {
+      const parentCoords = islandCoordsList[parentIdx];
+      const shuffledCoast = [...parentCoords].sort(() => rng() - 0.5);
 
-    for (const [cx, cy] of shuffledCoast) {
-      if (chosenBridge) break;
-      for (const [dx, dy] of orderedDirs) {
-        const bx = cx + dx;
-        const by = cy + dy;
-        const lx = cx + dx * 2;
-        const ly = cy + dy * 2;
+      for (const [cx, cy] of shuffledCoast) {
+        if (chosenBridge) break;
+        for (const [dx, dy] of orderedDirs) {
+          const bx = cx + dx;
+          const by = cy + dy;
+          const lx = cx + dx * 2;
+          const ly = cy + dy * 2;
 
-        const bridgeTouchesOther = dirs.some(([odx, ody]) => {
-          const nx = bx + odx;
-          const ny = by + ody;
-          if (nx === cx && ny === cy) return false;
-          return occupied.has(`${nx},${ny}`);
-        });
-
-        const landingClear =
-          !occupied.has(`${lx},${ly}`) &&
-          dirs.every(([odx, ody]) => {
-            const nx = lx + odx;
-            const ny = ly + ody;
-            if (nx === bx && ny === by) return false;
-            return !occupied.has(`${nx},${ny}`);
+          const bridgeTouchesOther = dirs.some(([odx, ody]) => {
+            const nx = bx + odx;
+            const ny = by + ody;
+            if (nx === cx && ny === cy) return false;
+            return occupied.has(`${nx},${ny}`);
           });
 
-        if (!occupied.has(`${bx},${by}`) && !bridgeTouchesOther && landingClear) {
-          chosenBridge = [bx, by];
-          chosenLanding = [lx, ly];
-          break;
+          const landingClear =
+            !occupied.has(`${lx},${ly}`) &&
+            dirs.every(([odx, ody]) => {
+              const nx = lx + odx;
+              const ny = ly + ody;
+              if (nx === bx && ny === by) return false;
+              return !occupied.has(`${nx},${ny}`);
+            });
+
+          if (!occupied.has(`${bx},${by}`) && !bridgeTouchesOther && landingClear) {
+            chosenBridge = [bx, by];
+            chosenLanding = [lx, ly];
+            break;
+          }
         }
       }
     }
@@ -529,18 +599,19 @@ function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
 
       islandCoordsList.push(growOrganicIsland(chunk, lx, ly, iIdx, false));
     } else {
-      islandCoordsList[0] = growOrganicIsland(
+      const targetIdx = islandCoordsList.length - 1;
+      islandCoordsList[targetIdx] = growOrganicIsland(
         chunk,
-        0,
-        0,
-        0,
+        islandCoordsList[targetIdx][0][0],
+        islandCoordsList[targetIdx][0][1],
+        targetIdx,
         false,
-        islandCoordsList[0] || []
+        islandCoordsList[targetIdx]
       );
     }
   }
 
-  // 3. Place 1-2 tile offshore Application Islands
+  // 3. Place 1-2 tile offshore Application Atolls across different outer islands
   if (appTiles.length > 0) {
     const appClusters: BlueprintTile[][] = [];
     for (let i = 0; i < appTiles.length; i += 2) {
@@ -548,8 +619,11 @@ function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
     }
 
     appClusters.forEach((cluster, cIdx) => {
-      const hostCoords =
-        islandCoordsList[islandCoordsList.length - 1] || islandCoordsList[0];
+      const hostIslandIdx = Math.max(
+        0,
+        islandCoordsList.length - 1 - (cIdx % Math.max(1, islandCoordsList.length))
+      );
+      const hostCoords = islandCoordsList[hostIslandIdx] || islandCoordsList[0];
       const shuffledCoast = [...hostCoords].sort(() => rng() - 0.5);
 
       let placedApp = false;
@@ -889,36 +963,48 @@ export async function synthesizeStructuredMarkdown(
     throw new Error('Please enter notes, a syllabus, or a topic outline first.');
   }
 
-  const modeDirective =
-    mode === 'expand'
-      ? `EXPANSION MODE: The user's existing course Markdown is too condensed. Break every broad ## or ### section into 2-3 granular ### sub-concept sections (aiming for 24-36 total ### headings across the document) so every single theorem, formula, edge-case trap, and applied case study gets its own dedicated section.`
-      : `SYNTHESIS MODE: Transform the user's raw lecture notes, textbook paste, or topic list into clean, canonical Sandblocks Course Markdown. Create 16 to 30 atomic ### sections grouped under 3-5 ## Unit headings, plus a dedicated "## Applied Case Studies & Proof Drills" section at the end for offshore Application Islands.`;
+  const chunks = splitMarkdownIntoChunks(rawInput, 5400);
+  const outputs: string[] = [];
 
-  const systemPrompt = `You are a curriculum designer for Sandblocks (an active-recall mastery map where each ### section becomes one 5-level tile).
+  for (let idx = 0; idx < chunks.length; idx++) {
+    if (idx > 0) {
+      await sleep(1400);
+    }
+
+    const modeDirective =
+      mode === 'expand'
+        ? `EXPANSION MODE: Break every broad ## or ### section into 2-3 granular ### sub-concept sections so every single theorem, formula, edge-case trap, and applied case study gets its own dedicated section (no upper limit on total sections).`
+        : `SYNTHESIS MODE: Transform the user's raw lecture notes, textbook paste, or topic list into clean, canonical Sandblocks Course Markdown with atomic ### sections grouped under ## Unit headings (create as many ### sections as needed to cover every topic thoroughly).`;
+
+    const systemPrompt = `You are a curriculum designer for Sandblocks (an active-recall mastery map where each ### section becomes one 5-level tile).
 ${getDomainGuidance(domain)}
 
 ${modeDirective}
 
 Format rules:
-- Start with "# Course Title" and a 1-2 sentence overview.
-- Use "## Unit Name" for major islands/biomes, and "### Atomic Concept Title" (2-4 words) for every individual tile.
+- ${idx === 0 ? 'Start with "# Course Title" and a 1-2 sentence overview.' : 'Continue directly with "## Unit Name" and "### Atomic Concept Title" sections (do not repeat "# Course Title").'}
 - Under each "###" heading, write 2-4 crisp bullet points covering: core definition/formula, why it works (intuition), and a common exam trap or boundary condition.
-- Keep total output around 900-1,600 words so it generates cleanly and maps to a rich 20-36 tile archipelago.
 
 Respond ONLY with valid JSON:
-{"markdown":"# Course Title\\n\\n..."}`;
+{"markdown":"..."}`;
 
-  const res = await callGroqJson<{ markdown?: string }>(
-    systemPrompt,
-    rawInput.slice(0, 6200),
-    2400
-  );
+    const res = await callGroqJson<{ markdown?: string }>(
+      systemPrompt,
+      chunks[idx],
+      2500
+    );
 
-  if (!res.markdown || res.markdown.trim().length < 30) {
+    if (res.markdown && res.markdown.trim().length > 20) {
+      outputs.push(res.markdown.trim());
+    }
+  }
+
+  const merged = outputs.join('\n\n').trim();
+  if (merged.length < 30) {
     throw new Error('Failed to generate structured Markdown.');
   }
 
-  return { markdown: res.markdown.trim() };
+  return { markdown: merged };
 }
 
 export async function updateCourseMarkdownAndRebuild(
