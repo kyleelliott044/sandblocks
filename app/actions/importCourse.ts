@@ -318,9 +318,9 @@ function createSeededRng(seedStr: string) {
 /**
  * Sculpts an organic, non-uniform archipelago where EVERY empty cell is ocean water:
  * - Splits tiles into 3 to 5 distinct islands separated by open water channels (>= 1 cell gap)
- * - Grows each island organically via seeded random-walk accretion (creating peninsulas, bays & coves)
+ * - Grows each island organically via seeded random-walk accretion
  * - Connects islands via single-tile bridges spanning water either horizontally (E/W) or vertically (N/S)
- * - Places 1-2 tile offshore Application Islands surrounded by open water on all sides
+ * - Guarantees zero duplicate (gridX, gridY) coordinates
  */
 function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
   if (rawTiles.length === 0) return [];
@@ -333,12 +333,10 @@ function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
     [0, -1],
   ];
 
-  // Separate explicit application island tiles (up to 4 tiles -> one or two 1-2 tile islands)
   const explicitIslands = rawTiles.filter((t) => t.tileType === 'island').slice(0, 4);
   const explicitIslandSet = new Set(explicitIslands);
   const nonIslandRaw = rawTiles.filter((t) => !explicitIslandSet.has(t));
 
-  // Ensure we have 1-2 Application Island tiles even if AI didn't tag any
   const appTiles: BlueprintTile[] =
     explicitIslands.length > 0
       ? explicitIslands
@@ -346,15 +344,12 @@ function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
       ? nonIslandRaw.splice(-2, 2)
       : [];
 
-  // Pull out bridge candidates vs regular land tiles
   const bridgePool = nonIslandRaw.filter((t) => t.tileType === 'bridge');
   const landPool = nonIslandRaw.filter((t) => t.tileType !== 'bridge');
 
-  // Decide how many main islands to sculpt (2 to 4 depending on course size)
   const numMainIslands =
     landPool.length >= 24 ? 4 : landPool.length >= 12 ? 3 : landPool.length >= 6 ? 2 : 1;
 
-  // Partition landPool into organic chunks for each island
   const islandChunks: BlueprintTile[][] = Array.from({ length: numMainIslands }, () => []);
   landPool.forEach((tile, idx) => {
     const bucket = Math.min(
@@ -377,7 +372,6 @@ function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
     prerequisiteSlugs: string[];
   }[] = [];
 
-  // Helper: check if (x,y) is free AND doesn't touch any OTHER island orthogonally (keeps water channels open!)
   const canPlaceOnIsland = (x: number, y: number, islandIdx: number) => {
     if (occupied.has(`${x},${y}`)) return false;
     for (const [dx, dy] of dirs) {
@@ -390,23 +384,23 @@ function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
     return true;
   };
 
-  // Helper: grow an organic coastline blob of `count` cells starting from (startX, startY)
   const growOrganicIsland = (
     tiles: BlueprintTile[],
     startX: number,
     startY: number,
     islandIdx: number,
-    asIslandType = false
+    asIslandType = false,
+    existingIslandCoords: [number, number][] = []
   ) => {
-    const placedCoords: [number, number][] = [];
+    const placedCoords: [number, number][] = [...existingIslandCoords];
 
     for (let i = 0; i < tiles.length; i++) {
       const t = tiles[i];
       let px = startX;
       let py = startY;
 
-      if (i > 0) {
-        // Pick a random existing cell on this island and step in a biased organic direction
+      // Always check if (startX, startY) is already occupied (e.g., when merging into an existing island)
+      if (i > 0 || occupied.has(`${px},${py}`)) {
         const candidates: [number, number][] = [];
         for (const [bx, by] of placedCoords) {
           for (const [dx, dy] of dirs) {
@@ -419,7 +413,6 @@ function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
         }
 
         if (candidates.length > 0) {
-          // Prefer candidates with 1-2 neighbors (creates natural peninsulas & coves instead of rigid squares)
           candidates.sort((a, b) => {
             const nA = dirs.filter(([dx, dy]) =>
               placedCoords.some(([px0, py0]) => px0 === a[0] + dx && py0 === a[1] + dy)
@@ -433,9 +426,8 @@ function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
           });
           [px, py] = candidates[0];
         } else {
-          // Fallback spiral search
           let found = false;
-          for (let r = 1; r <= 15 && !found; r++) {
+          for (let r = 1; r <= 20 && !found; r++) {
             for (let dx = -r; dx <= r && !found; dx++) {
               for (let dy = -r; dy <= r && !found; dy++) {
                 if (canPlaceOnIsland(startX + dx, startY + dy, islandIdx)) {
@@ -445,6 +437,15 @@ function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
                 }
               }
             }
+          }
+          // Absolute guarantee: find any unoccupied coordinate if completely surrounded
+          if (!found) {
+            let fallbackX = startX;
+            while (occupied.has(`${fallbackX},${startY}`)) {
+              fallbackX += 1;
+            }
+            px = fallbackX;
+            py = startY;
           }
         }
       }
@@ -475,22 +476,19 @@ function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
     islandCoordsList.push(growOrganicIsland(islandChunks[0], 0, 0, 0, false));
   }
 
-  // Available directions to branch subsequent islands across open water (E, S, N, NE, SE)
   const branchVectors: [number, number][] = [
-    [1, 0], // East across water strait
-    [0, 1], // South across water channel
-    [0, -1], // North across water channel
-    [1, 0], // Eastward archipelago chain
+    [1, 0],
+    [0, 1],
+    [0, -1],
+    [1, 0],
   ];
-  // Rotate starting branch direction per course so maps have varied silhouettes
   const rot = Math.floor(rng() * 3);
   const rotatedVectors = [
     ...branchVectors.slice(rot),
     ...branchVectors.slice(0, rot),
   ];
 
-  // 2. For each subsequent main island, pick a coastal cell on an existing island,
-  // place a 1-tile water Bridge (bx, by), and grow the new island starting 1 cell beyond the bridge!
+  // 2. Branch subsequent main islands across open water via 1-tile bridges
   for (let iIdx = 1; iIdx < islandChunks.length; iIdx++) {
     const chunk = islandChunks[iIdx];
     if (!chunk || chunk.length === 0) continue;
@@ -505,7 +503,6 @@ function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
     let chosenBridge: [number, number] | null = null;
     let chosenLanding: [number, number] | null = null;
 
-    // Shuffle parent coastal cells for organic bridge anchor selection
     const shuffledCoast = [...parentCoords].sort(() => rng() - 0.5);
 
     for (const [cx, cy] of shuffledCoast) {
@@ -516,7 +513,6 @@ function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
         const lx = cx + dx * 2;
         const ly = cy + dy * 2;
 
-        // Bridge cell (bx, by) must be open water and only touch the parent island at (cx, cy)
         const bridgeTouchesOther = dirs.some(([odx, ody]) => {
           const nx = bx + odx;
           const ny = by + ody;
@@ -524,7 +520,6 @@ function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
           return occupied.has(`${nx},${ny}`);
         });
 
-        // Landing cell (lx, ly) must have open water clearance so the new island doesn't collide
         const landingClear =
           !occupied.has(`${lx},${ly}`) &&
           dirs.every(([odx, ody]) => {
@@ -548,7 +543,7 @@ function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
       const bridgeTile = bridgePool.shift();
 
       occupied.add(`${bx},${by}`);
-      islandIdByCoord.set(`${bx},${by}`, -1); // -1 = bridge over water
+      islandIdByCoord.set(`${bx},${by}`, -1);
       result.push({
         slug: bridgeTile?.slug || `sea-bridge-${iIdx}`,
         title: bridgeTile?.title || `Strait Crossing ${iIdx}`,
@@ -564,12 +559,19 @@ function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
 
       islandCoordsList.push(growOrganicIsland(chunk, lx, ly, iIdx, false));
     } else {
-      // Fallback: attach onto island 0 if completely boxed in
-      islandCoordsList.push(growOrganicIsland(chunk, 0, 0, 0, false));
+      // Merge onto existing Island 0 using its existing coordinates so (0,0) is never duplicated
+      islandCoordsList[0] = growOrganicIsland(
+        chunk,
+        0,
+        0,
+        0,
+        false,
+        islandCoordsList[0] || []
+      );
     }
   }
 
-  // 3. Place 1-2 tile offshore Application Islands (each with its own 1-tile bridge entry)
+  // 3. Place 1-2 tile offshore Application Islands
   if (appTiles.length > 0) {
     const appClusters: BlueprintTile[][] = [];
     for (let i = 0; i < appTiles.length; i += 2) {
@@ -632,17 +634,24 @@ function sculptArchipelago(rawTiles: BlueprintTile[], courseSeed: string) {
     });
   }
 
-  return result;
+  // Final deduplication safety guard before DB insert
+  const finalCoords = new Set<string>();
+  const finalSlugs = new Set<string>();
+  return result.filter((item, idx) => {
+    const coordKey = `${item.gridX},${item.gridY}`;
+    if (finalCoords.has(coordKey)) return false;
+    finalCoords.add(coordKey);
+    if (finalSlugs.has(item.slug)) {
+      item.slug = `${item.slug}-${idx + 1}`;
+    }
+    finalSlugs.add(item.slug);
+    return true;
+  });
 }
 
-/**
- * Picks 2-3 scattered starting hubs strictly on the Starter Island (island 0, around (0,0)),
- * keeping bridges and distant islands shrouded in clouds until unlocked.
- */
 function pickScatteredSpawnIds<T extends { gridX: number; gridY: number; tileType?: BlockTileType }>(
   tiles: T[]
 ): Set<string> {
-  // Find connected component of 'standard' tiles containing (0,0) = Starter Island
   const standardMap = new Map<string, T>();
   for (const t of tiles) {
     if (t.tileType === 'standard') {
@@ -675,7 +684,8 @@ function pickScatteredSpawnIds<T extends { gridX: number; gridY: number; tileTyp
     }
   }
 
-  const pool = starterIsland.length > 0 ? starterIsland : tiles.filter((t) => t.tileType !== 'bridge');
+  const pool =
+    starterIsland.length > 0 ? starterIsland : tiles.filter((t) => t.tileType !== 'bridge');
   const hubs: T[] = [];
   if (pool.length > 0) {
     hubs.push(pool[0]);
@@ -1052,7 +1062,6 @@ Respond ONLY with valid JSON:
     [1, 0],
   ];
 
-  // Spiral into adjacent water cells attached to this tile without bridging onto another island
   for (let sIdx = 1; sIdx < subTiles.length; sIdx++) {
     let placed: { x: number; y: number } | null = null;
 
@@ -1063,7 +1072,6 @@ Respond ONLY with valid JSON:
         const cy = anchor.y + dy;
         if (occupied.has(`${cx},${cy}`)) continue;
 
-        // Avoid merging two separate islands accidentally
         const touchesForeignLand = dirs.some(([odx, ody]) => {
           const nx = cx + odx;
           const ny = cy + ody;
